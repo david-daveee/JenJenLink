@@ -19,7 +19,7 @@ using System.Globalization;
 
 [assembly: System.Reflection.AssemblyTitle("Jen Jen Link")]
 [assembly: System.Reflection.AssemblyProduct("Jen Jen Link")]
-[assembly: System.Reflection.AssemblyVersion("0.7.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.8.0.0")]
 class Quality {
  public int good,bad,seconds,ms,prior;public long when;
  public double Adjust(double raw){
@@ -304,7 +304,7 @@ class JenJen:Form {
  LocalBook book;int answered;bool manual;Rectangle swap=new Rectangle(285,309,202,54);
  public JenJen(){book=new LocalBook(dir);
  try{var saved=File.ReadAllLines(Path.Combine(dir,"mode.txt"));int selected;if(int.TryParse(saved[0],out selected)&&selected>0&&selected<Regions.Length&&selected!=2)mode=selected;else if(saved[0]=="2"&&ValidHost(saved[1])){mode=2;custom=saved[1];}
- if(mode==Smart)detail="Проверим регионы. Если нужно, подключим VPN.";else if(Gaming)detail="IP будет меняться. Дождитесь окончания подбора.";}catch{}
+ if(mode==Split)detail=SplitHint;else if(mode==Smart)detail="Проверим регионы. Если нужно, подключим VPN.";else if(Gaming)detail="IP будет меняться. Дождитесь окончания подбора.";}catch{}
  Text="Jen Jen Link";ClientSize=new Size(520,690);FormBorderStyle=FormBorderStyle.None;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
  BackColor=Color.FromArgb(23,19,36);DoubleBuffered=true;
   using(var data=typeof(JenJen).Assembly.GetManifestResourceStream("JenJen.ico"))
@@ -330,6 +330,7 @@ class JenJen:Form {
  if(e.Button!=MouseButtons.Left)return;
  if(run==null&&sources.Contains(e.Location)){Sources();return;}
  if(run==null&&protocol.Contains(e.Location)){
+ if(mode==Split&&udp){MessageBox.Show(this,"Для режима «Игра + VPN» нужен OpenVPN / UDP.");return;}
  if(!udp&&!File.Exists(UdpGate.Engine)){OfferUdp();return;}
  udp=!udp;Invalidate();return;
  }
@@ -433,7 +434,7 @@ class JenJen:Form {
  if(Gaming){names=new[]{"Пинг игры","Разброс","Потери"};vals=new[]{lag,spread,loss};}
  for(int i=0;i<3;i++){
  int x=26+i*156;Txt(g,vals[i],22,Color.White,x,459,156,true,true);Txt(g,names[i],14,muted,x,495,156,false,true);}
- if(directReady){Txt(g,"Прямой маршрут · "+Regions[chosen],16,mint,33,562,452,true);}else if(Gaming&&live){
+ if(directReady){Txt(g,"Прямой маршрут · "+Regions[chosen],16,mint,33,562,452,true);}else if(splitLive){Txt(g,"Замер перед игрой · "+splitBase.region,16,mint,33,562,420,true);}else if(Gaming&&live){
  DrawGraph(g);
  }else{
  Txt(g,relays.Count==0?"Каталог серверов":"В каталоге: "+relays.Count+"    ·    Ответили: "+answered,16,Color.White,33,562,323,true);
@@ -447,7 +448,7 @@ class JenJen:Form {
  static async Task<string> Fetch(string url,int seconds,CancellationToken ct){
  using(var h=new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate})
  using(var client=new HttpClient(h){Timeout=TimeSpan.FromSeconds(seconds),MaxResponseContentBufferSize=url.StartsWith("https://raw.githubusercontent.com/")?16000000:5000000}){
- client.DefaultRequestHeaders.UserAgent.ParseAdd("JenJenLink/0.7.1");
+ client.DefaultRequestHeaders.UserAgent.ParseAdd("JenJenLink/0.8.0");
  using(var result=await client.GetAsync(url,ct)){result.EnsureSuccessStatusCode();return await result.Content.ReadAsStringAsync();}
  }}
 
@@ -884,7 +885,7 @@ class JenJen:Form {
  }finally{if(!ct.IsCancellationRequested){scanning=false;Invalidate();}}
  }
 
- static readonly string[] Regions={"Обычный VPN","Европа","Другая игра","США · Восток","США · Центр","США · Запад","Бразилия","Азия","Океания","Ближний Восток","Авто · напрямую или VPN"};
+ static readonly string[] Regions={"Обычный VPN","Европа","Другая игра","США · Восток","США · Центр","США · Запад","Бразилия","Азия","Океания","Ближний Восток","Авто · напрямую или VPN","Игра + VPN"};
  static readonly string[] Zones={"","de fr gb","","va oh","tx ia mx","ncal or","sao","tok","syd","bah mum il"};
  bool installing;
  async void OfferUdp(){
@@ -915,6 +916,7 @@ class JenJen:Form {
  void PickMode(){
  var menu=new ContextMenuStrip{BackColor=Hex("30283F"),ForeColor=Color.White,ShowImageMargin=false};
  menu.Items.Add("Обычный VPN",null,delegate{SetMode(0);});
+ menu.Items.Add("Fortnite  ·  Игра + VPN",null,delegate{SetMode(Split);});
  menu.Items.Add("Fortnite  ·  Авто · напрямую или VPN",null,delegate{SetMode(Smart);});
  for(int k=1;k<Smart;k++){
  if(k==2)continue;
@@ -941,9 +943,9 @@ class JenJen:Form {
  }
  void SetMode(int m){
  if(run!=null)return;
- mode=m;
+ mode=m;if(mode==Split)udp=File.Exists(UdpGate.Engine);
  try{Directory.CreateDirectory(dir);File.WriteAllLines(Path.Combine(dir,"mode.txt"),new[]{mode.ToString(),custom});}catch{}
- ShowState("Готово к подключению",mode==Smart?"Проверим регионы. Если нужно, подключим VPN.":Gaming?"IP будет меняться. Дождитесь окончания подбора.":"Выберем сервер с учётом скорости и стабильности");
+ ShowState("Готово к подключению",mode==Split?SplitHint:mode==Smart?"Проверим регионы. Если нужно, подключим VPN.":Gaming?"IP будет меняться. Дождитесь окончания подбора.":"Выберем сервер с учётом скорости и стабильности");
  }
  static bool GameOpen(){
  try{
@@ -1066,9 +1068,90 @@ class JenJen:Form {
  }
  return mapped;
  }
+
+ const int Split=11;
+ bool splitLive;
+ string splitTarget;
+ RouteResult splitBase;
+ const string SplitHint="Fortnite напрямую, если лучше · Остальные через VPN";
+ static int PrimaryInterface(){
+ uint first,second;
+ if(GetBestInterface(BitConverter.ToUInt32(IPAddress.Parse("1.1.1.1").GetAddressBytes(),0),out first)!=0||
+ GetBestInterface(BitConverter.ToUInt32(IPAddress.Parse("149.112.112.112").GetAddressBytes(),0),out second)!=0||first!=second)return -1;
+ var n=NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(x=>x.OperationalStatus==OperationalStatus.Up&&x.Supports(NetworkInterfaceComponent.IPv4)&&
+ (x.NetworkInterfaceType==NetworkInterfaceType.Ethernet||x.NetworkInterfaceType==NetworkInterfaceType.Wireless80211)&&x.GetIPProperties().GetIPv4Properties().Index==first&&x.GetIPProperties().GatewayAddresses.Any(g=>g.Address.AddressFamily==AddressFamily.InterNetwork));
+ return n==null?-1:(int)first;
+ }
+ static bool PreferGameVpn(RouteResult vpn,RouteResult plain){
+ return Playable(vpn,plain)&&plain!=null&&vpn.score+5<=plain.score;
+ }
+ async Task SplitWork(CancellationToken ct){
+ if(GameOpen())throw new Exception("Запустите подбор до открытия игры.");
+ if(!udp||!File.Exists(UdpGate.Engine))throw new Exception("Для разделения выберите OpenVPN / UDP.");
+ int lan=PrimaryInterface();
+ if(lan<0||SplitRoute.Routed()||UdpGate.OtherClient()||UdpGate.Adapter()!=null)throw new Exception("Нужен прямой Ethernet или Wi-Fi без другого VPN.");
+ ShowState("Готовим разделение","Проверяем sing-box · При первом запуске загрузка с GitHub");
+ await SplitRoute.Ensure(ct);
+ splitBase=null;splitTarget=null;
+ await Targets(ct);
+ ct.ThrowIfCancellationRequested();
+ if(splitBase==null)throw new Exception("Нет устойчивых ответов Epic. Повторите позже.");
+ var list=await UdpList(ct);
+ var candidates=Fair(list.OrderBy(r=>book.Rate(r)-(Near(r)?40:0))).Take(8);
+ int attempts=0;
+ foreach(var r in candidates){
+ ct.ThrowIfCancellationRequested();
+ if(PrimaryInterface()!=lan)throw new Exception("Изменилась сеть. Запустите подбор заново.");
+ if(!await StartCandidate(r,"VPN "+(++attempts),ct))continue;
+ if(GameOpen())await StopForSearch(ct);
+ ShowState("Сравниваем маршруты",splitBase.region+" · Напрямую "+splitBase.ping+" мс · "+r.provider);
+ var tunnel=await Measure(splitTarget,ct);
+ bool via=PreferGameVpn(tunnel,splitBase);
+ if(via){
+ tunnel=await Measure(splitTarget,ct);
+ via=PreferGameVpn(tunnel,splitBase);
+ }
+ ct.ThrowIfCancellationRequested();
+ if(GameOpen())await StopForSearch(ct);
+ if(!via){
+ ShowState("Разделяем трафик","Подтвердите запрос Windows до запуска игры");
+ var nic=UdpGate.Adapter();
+ if(nic==null)throw new Exception("VPN отключился.");
+ await SplitRoute.Start(lan,nic.GetIPProperties().GetIPv4Properties().Index,ct);
+ if(!SplitRoute.Active||!await Healthy(ct)){
+ await SplitRoute.Stop();
+ await StopForSearch(ct);continue;
+ }
+ }
+ var point=via?tunnel:splitBase;
+ lag=point.ping+" мс";spread=point.jitter+" мс";loss=point.missing.ToString("0.#")+"%";
+ location=via?"Fortnite через VPN":"Fortnite напрямую";
+ splitLive=true;
+ string state="Discord и браузер · "+r.provider+" · "+r.Country;
+ pending="До игры · "+point.region+" · "+Regions[chosen]+" · "+(via?"Общий VPN":"Раздельно");
+ ShowState("Подключено",state,true);
+ var guard=new Stability();
+ for(int tick=1;;tick++){
+ await Task.Delay(1000,ct);
+ if(!Link.Up()||(!via&&!SplitRoute.Active))throw new Exception("VPN отключён. Возможен прямой трафик.");
+ if(tick%15==0){
+ bool ok=await Healthy(ct);
+ bool failed=guard.Failed(ok);
+ if(failed&&!GameOpen())break;
+ ShowState("Подключено",ok?state:"VPN не отвечает · Проверьте соединение",true);
+ }
+ }
+ splitLive=false;
+ await SplitRoute.Stop();
+ await StopForSearch(ct);
+ }
+ throw new Exception("Нет доступного VPN. Повторите попытку позже.");
+ }
+
+
  const int Smart=10;
  int chosen=1;
- int RegionIndex {get{return mode==Smart?chosen:mode;}}
+ int RegionIndex {get{return mode==Smart||mode==Split?chosen:mode;}}
  bool directReady;
  static bool GoodDirect(RouteResult r){
  return r!=null&&r.raw!=null&&r.raw.Count==50&&r.missing==0&&r.ping<=90&&r.jitter<=25;
@@ -1078,7 +1161,7 @@ class JenJen:Form {
  }
  async Task<string[]> BestRegion(string[] regions,CancellationToken ct){
  if(UdpGate.OtherClient()||UdpGate.Adapter()!=null)throw new Exception("Завершите другое соединение OpenVPN.");
- ShowState("Проверяем регионы","Сначала без VPN. При плохой связи начнётся подбор VPN.");
+ ShowState("Проверяем регионы",mode==Split?"До запуска игры дождитесь подключения VPN.":"Сначала без VPN. При плохой связи начнётся подбор VPN.");
  var places=Enumerable.Range(1,regions.Length-1).Where(i=>i!=2)
  .SelectMany(i=>regions[i].Split(' ').Select(code=>new {index=i,host="ping-"+code+".ds.on.epicgames.com"}))
  .GroupBy(x=>x.host).Select(g=>g.First()).ToArray();
@@ -1104,6 +1187,14 @@ class JenJen:Form {
  var results=tested.Select((r,k)=>new {point=r,index=places[shortlist[k]].index}).Where(x=>x.point!=null)
  .OrderByDescending(x=>GoodDirect(x.point)).ThenBy(x=>x.point.score).ToList();
  chosen=results.Count>0?results[0].index:places[shortlist[0]].index;
+ if(mode==Split){
+ if(results.Count>0){
+ splitBase=results[0].point;
+ splitTarget="ping-"+splitBase.region.ToLowerInvariant()+".ds.on.epicgames.com";
+ ReadHistory();
+ }
+ return new string[0];
+ }
  if(results.Count>0&&GoodDirect(results[0].point)){
  var best=results[0].point;
  lag=best.ping+" мс";spread=best.jitter+" мс";loss="0%";
@@ -1130,7 +1221,7 @@ class JenJen:Form {
  }
  }catch{}
  ct.ThrowIfCancellationRequested();
- if(mode==Smart)return await BestRegion(regions,ct);
+ if(mode==Smart||mode==Split)return await BestRegion(regions,ct);
  return regions[mode].Split(' ').Select(c=>"ping-"+c+".ds.on.epicgames.com").ToArray();
  }
 
@@ -1371,20 +1462,25 @@ class JenJen:Form {
  }}
  async void Toggle(){if(installing)return;
  if(run!=null){run.Cancel();cleaning=true;Invalidate();return;}
+ if(mode==Split&&!File.Exists(UdpGate.Engine)){OfferUdp();return;}
+ if(mode==Split)udp=true;
  if(Link.AnyUp()){MessageBox.Show("Отключите оставшееся соединение JenJen-Auto в Windows.");return;}
  run=new CancellationTokenSource();next=DateTime.MinValue;upgradeUsed=false;planned=false;manual=false;swaps=0;cooldown.Clear();attempted=false;
  string result=Gaming?"Запускайте подбор до входа в игру.":"Выберем сервер с учётом скорости и стабильности";
- pending="";loss="—";answered=0;try{if(Gaming)await GameWork(run.Token);else await Work(run.Token);}
+ pending="";loss="—";answered=0;try{if(mode==Split)await SplitWork(run.Token);else if(Gaming)await GameWork(run.Token);else await Work(run.Token);}
  catch(OperationCanceledException){if(!run.IsCancellationRequested)result="Время ожидания истекло. Повторите позже.";}
  catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.ToString());result=ex.Message;}
  {
  cleaning=true;Invalidate();
+ splitLive=false;
+ if(mode==Split)try{await SplitRoute.Stop();}catch{result="Проверьте адаптер JenJenSplit.";}
  if(attempted)try{await Link.Cleanup();if(Link.AnyUp())result="Отключите JenJen-Auto в параметрах VPN Windows.";}catch{if(UdpGate.Active)result="Проверьте состояние службы OpenVPN.";else if(!result.Contains("Windows"))result="Проверьте состояние VPN в параметрах Windows.";}
  directReady=false;autoPinned=false;pending="";scanning=false;loss="—";run.Dispose();run=null;cleaning=false;lag=spread="—";location="Автовыбор";
  ShowState(result.StartsWith("Отключите")?"Проверьте VPN":"Отключено",result);
  if(closing)Close();
  }}
  [STAThread] public static void Main(string[] args){
+ if(args.Length>0&&args[0]=="--route"){Environment.ExitCode=SplitRoute.Helper(args);return;}
  ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
  using(var mutex=new Mutex(false,"Local\\SakuraLink_6F52")){
  if(!mutex.WaitOne(0))return;
@@ -1402,7 +1498,8 @@ static class UdpGate {
  static string path;
  public static bool Active {get{return key!=null;}}
  public static bool Up(){
- try{return Active&&Adapter()!=null&&JenJen.Routed(IPAddress.Parse("1.1.1.1"))&&JenJen.Routed(IPAddress.Parse("149.112.112.112"));}catch{return false;}
+ try{if(SplitRoute.Active)return Active&&client!=null&&!client.HasExited&&Adapter()!=null;
+ return Active&&Adapter()!=null&&JenJen.Routed(IPAddress.Parse("1.1.1.1"))&&JenJen.Routed(IPAddress.Parse("149.112.112.112"));}catch{return false;}
  }
  static string Pem(string text,string tag,string type,string anchor="lrzsBiZJdvN0YHeazyjFp8/oo8Cq4RqP/O4FwL3fCMY="){
  var m=Regex.Match(text,"<"+tag+">\\s*-----BEGIN "+type+"-----([A-Za-z0-9+/=\\r\\n]+)-----END "+type+"-----\\s*</"+tag+">");
@@ -1553,5 +1650,121 @@ static class UdpGate {
  key=null;Link.Name=Link.Primary;return 0;
  }}
  throw new Exception("OpenVPN ещё не завершил сеанс.");
+ }
+}
+
+static class SplitRoute {
+ const string Pattern=@"{""log"":{""level"":""error"",""timestamp"":false},""inbounds"":[{""type"":""tun"",""interface_name"":""JenJenSplit"",""address"":[""172.29.253.1/30"",""fdca:96ab:21::1/126""],""auto_route"":true,""dns_mode"":""disabled"",""route_address"":[""0.0.0.0/2"",""64.0.0.0/2"",""128.0.0.0/2"",""192.0.0.0/2"",""2000::/3""],""mtu"":1380,""stack"":""mixed""}],""outbounds"":[{""type"":""direct"",""tag"":""physical"",""bind_interface"":""@LAN@""},{""type"":""direct"",""tag"":""vpn"",""bind_interface"":""@VPN@""}],""route"":{""rules"":[{""process_name"":[""FortniteClient-Win64-Shipping.exe"",""FortniteClient-Win64-Shipping_EAC_EOS.exe"",""FortniteClient-Win64-Shipping_BE.exe"",""FortniteLauncher.exe""],""action"":""route"",""outbound"":""physical""},{""ip_version"":6,""action"":""reject""}],""final"":""vpn""}}";
+ const string Hash="221A7ECB4E3CAA723F77976ED4E085D625F54D776D1425492AEEF4A90CB814D6";
+
+ const string ZipDigest="8CCCFC8E6C8F1FE5C52095F62140B86C0B507A94B94010DB4281B7DEC7C27405";
+ const string Bundle="sing-box-1.14.11-windows-amd64";
+ public static string FileName {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SakuraLink",Bundle,"sing-box.exe");}}
+ public static async Task Ensure(CancellationToken ct){
+ if(File.Exists(FileName))using(var current=File.OpenRead(FileName)){if(Digest(current)==Hash)return;}
+ string dir=Path.GetDirectoryName(FileName);
+ Directory.CreateDirectory(dir);
+ var tmp=Path.Combine(dir,Guid.NewGuid().ToString("N")+".tmp");
+ try{
+ using(var http=new HttpClient{Timeout=TimeSpan.FromSeconds(100),MaxResponseContentBufferSize=80000000}){
+ using(var response=await http.GetAsync("https://github.com/SagerNet/sing-box/releases/download/v1.14.11/"+Bundle+".zip",ct)){
+ response.EnsureSuccessStatusCode();
+ using(var data=new MemoryStream(await response.Content.ReadAsByteArrayAsync())){
+ if(Digest(data)!=ZipDigest)throw new IOException();
+ data.Position=0;
+ using(var zip=new System.IO.Compression.ZipArchive(data,System.IO.Compression.ZipArchiveMode.Read)){
+ using(var src=zip.GetEntry(Bundle+"/sing-box.exe").Open())
+ using(var dest=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write))await src.CopyToAsync(dest,81920,ct);
+ }
+ }
+ }}
+ using(var src=File.OpenRead(tmp))if(Digest(src)!=Hash)throw new IOException();
+ if(File.Exists(FileName))File.Replace(tmp,FileName,null);else File.Move(tmp,FileName);
+ }catch(OperationCanceledException){throw;}
+ catch{throw new Exception("Не удалось скачать или проверить sing-box с GitHub.");}
+ finally{try{File.Delete(tmp);}catch{}}
+ }
+ // Windows x64 JOBOBJECT_EXTENDED_LIMIT_INFORMATION, BasicLimitInformation.LimitFlags.
+ [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit,Size=144)]
+ struct Limits{[System.Runtime.InteropServices.FieldOffset(16)] public uint Flags;}
+ [System.Runtime.InteropServices.DllImport("kernel32.dll",EntryPoint="CreateJobObjectW")]
+ static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateJobObject(IntPtr attrs,IntPtr name);
+ [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+ static extern bool SetInformationJobObject(Microsoft.Win32.SafeHandles.SafeFileHandle job,int kind,ref Limits limits,int size);
+ [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+ static extern bool AssignProcessToJobObject(Microsoft.Win32.SafeHandles.SafeFileHandle job,IntPtr process);
+
+ public static string Digest(Stream stream){
+ using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","");
+ }
+ static string Escape(string s){
+ if(s.Any(c=>char.IsControl(c)))throw new Exception();
+ return s.Replace("\\","\\\\").Replace("\"","\\\"");
+ }
+ static string Interface(int i){
+ return NetworkInterface.GetAllNetworkInterfaces().First(n=>n.OperationalStatus==OperationalStatus.Up&&n.Supports(NetworkInterfaceComponent.IPv4)&&n.GetIPProperties().GetIPv4Properties().Index==i).Name;
+ }
+ public static bool Routed(){
+ return NetworkInterface.GetAllNetworkInterfaces().Any(n=>n.Name=="JenJenSplit"&&n.OperationalStatus==OperationalStatus.Up);
+ }
+ static string Event(string id){return @"Local\JenJenSplit"+id;}
+ public static int Helper(string[] a){
+ try{
+ if(a.Length!=5||a[0]!="--route")return 2;
+ var id=Guid.ParseExact(a[2],"N").ToString("N");
+ using(var parent=Process.GetProcessById(int.Parse(a[1])))
+ using(var stop=EventWaitHandle.OpenExisting(Event(id))){
+ if(!string.Equals(parent.MainModule.FileName,Process.GetCurrentProcess().MainModule.FileName,StringComparison.OrdinalIgnoreCase))return 3;
+ var lan=Interface(int.Parse(a[3]));var vpn=Interface(int.Parse(a[4]));
+ if(lan==vpn||Routed()||UdpGate.Adapter()==null||UdpGate.Adapter().Name!=vpn)return 4;
+ var config=Pattern.Replace("@LAN@",Escape(lan)).Replace("@VPN@",Escape(vpn));
+ using(var file=File.Open(FileName,FileMode.Open,FileAccess.Read,FileShare.Read)){
+ if(Digest(file)!=Hash)return 5;
+ using(var job=CreateJobObject(IntPtr.Zero,IntPtr.Zero))
+ using(var p=new Process()){
+ var limits=new Limits{Flags=0x2000};
+ if(job.IsInvalid||!SetInformationJobObject(job,9,ref limits,144))return 8;
+ p.StartInfo=new ProcessStartInfo(FileName,"run -c stdin"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardError=true,RedirectStandardOutput=true,WorkingDirectory=Environment.SystemDirectory};
+ p.ErrorDataReceived+=delegate(object sender,DataReceivedEventArgs e){};
+ p.Start();try{
+ if(!AssignProcessToJobObject(job,p.Handle))return 9;
+ p.BeginErrorReadLine();p.BeginOutputReadLine();
+ var b=Encoding.UTF8.GetBytes(config);
+ p.StandardInput.BaseStream.Write(b,0,b.Length);p.StandardInput.Close();
+ while(!parent.HasExited&&!stop.WaitOne(200)){
+ if(p.HasExited)return 6;
+ }
+ }finally{if(!p.HasExited){p.Kill();p.WaitForExit(4000);}}
+ }
+ }
+ }
+ return 0;
+ }catch{return 7;}
+ }
+ static EventWaitHandle stopSignal;
+ static Process worker;
+ public static bool Active {get{return worker!=null&&!worker.HasExited&&Routed();}}
+ public static async Task Start(int lan,int vpn,CancellationToken ct){
+ if(worker!=null||Routed())throw new Exception("Уже есть разделённый маршрут.");
+ string id=Guid.NewGuid().ToString("N");
+ stopSignal=new EventWaitHandle(false,EventResetMode.ManualReset,Event(id));
+ var self=Process.GetCurrentProcess();
+ var psi=new ProcessStartInfo(self.MainModule.FileName,"--route "+self.Id+" "+id+" "+lan+" "+vpn){UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden,WorkingDirectory=Environment.SystemDirectory};
+ try{worker=await Task.Run(()=>Process.Start(psi));}catch{throw new Exception("Windows не разрешила разделение маршрутов.");}
+ for(int i=0;i<80;i++){
+ ct.ThrowIfCancellationRequested();
+ if(worker.HasExited)throw new Exception("Не удалось включить TUN · код "+worker.ExitCode);
+ if(Routed()){await Task.Delay(1100,ct);if(Active)return;}
+ await Task.Delay(200,ct);
+ }
+ throw new Exception("Маршрут не готов");
+ }
+ public static async Task Stop(){
+ if(stopSignal!=null)stopSignal.Set();
+ if(worker!=null){
+ await Task.Run(()=>worker.WaitForExit(6500));
+ worker.Dispose();worker=null;
+ }
+ if(stopSignal!=null){stopSignal.Dispose();stopSignal=null;}
  }
 }

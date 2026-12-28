@@ -33,6 +33,10 @@ class RoutingTests {
  Assert(!(bool)Call("GoodDirect",Call("Grade",Enumerable.Repeat(62L,49).Concat(new long[]{90}).ToList(),50)),"unstable direct route");
  Assert(!(bool)Call("Improves",Grade(65,65,65,65,65,65,65,65),direct50),"avoid slower VPN");
  Assert((bool)Call("Improves",Grade(54,54,54,54,54,54,54,54),direct50),"faster VPN");
+ Assert(!(bool)Call("PreferGameVpn",Grade(60,60,60,60,60,60,60,60),direct50),"split prefers direct for tiny improvements");
+ Assert((bool)Call("PreferGameVpn",Grade(40,40,40,40,40,40,40,40),direct50),"split allows faster healthy VPN");
+ Assert(!(bool)Call("PreferGameVpn",Grade(35,35,35,35,35,35,35),direct50),"split rejects VPN loss");
+ Assert(!(bool)Call("PreferGameVpn",null,direct50),"missing VPN measurement keeps game direct");
  var stable=Grade(48,49,48,47,48,49,48,48);
  var jitter=Grade(34,35,34,36,34,35,123,35);
  var loss=Grade(26,25,23,26,24,27,25);
