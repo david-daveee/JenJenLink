@@ -50,7 +50,24 @@ class Relay {
  }
  public void Score(List<double> samples){
  samples.Sort();ms=samples[samples.Count/2];jitter=samples.Last()-samples.First();
- rank=ms+jitter*1.4+Math.Min(60,load*0.8)+160/Math.Sqrt(Math.Max(1,speed))+(3-samples.Count)*200;
+ rank=ms+jitter*1.4+Math.Min(22,load*0.25)+60/Math.Sqrt(Math.Max(1,speed))+(3-samples.Count)*200;
+ }
+  // Verify that the published endpoint actually accepts a trusted TLS handshake.
+ public async Task<bool> CheckTls(CancellationToken ct){
+ try{
+ using(var c=new TcpClient()){
+ var connect=c.ConnectAsync(host,port);
+ if(await Task.WhenAny(connect,Task.Delay(1800,ct))!=connect)return false;
+ await connect;
+ using(var tls=new System.Net.Security.SslStream(c.GetStream(),false)){
+ var timer=Stopwatch.StartNew();
+ var handshake=tls.AuthenticateAsClientAsync(host);
+ if(await Task.WhenAny(handshake,Task.Delay(2700,ct))!=handshake)return false;
+ await handshake;
+ rank+=timer.Elapsed.TotalMilliseconds*0.35;
+ return tls.IsAuthenticated;
+ }}}
+ catch{return false;}
  }
  public async Task<bool> Probe(CancellationToken ct){
  try{
@@ -73,35 +90,66 @@ class Relay {
  }
 }
 class Link {
- public const string Name="Sakura-Auto-6F52";
+  static readonly string session=Guid.NewGuid().ToString("N").Substring(0,8);
+ static int sequence;static HashSet<string> profiles=new HashSet<string>();static string standby;
+ public static readonly string Primary="Sakura-Auto-"+session;
+ public static string Name=Primary;
+ static string prepared;
+ static Task<int> staging;
+ public static bool AnyUp(){try{return NetworkInterface.GetAllNetworkInterfaces().Any(n=>profiles.Contains(n.Name)&&n.OperationalStatus==OperationalStatus.Up);}catch(NetworkInformationException){return true;}}
  static readonly string sys=Environment.SystemDirectory;
  static string ps=Path.Combine(sys,@"WindowsPowerShell\v1.0\powershell.exe");
  static string ras=Path.Combine(sys,"rasdial.exe");
- public static bool Up(){return NetworkInterface.GetAllNetworkInterfaces().Any(n=>n.Name==Name&&n.NetworkInterfaceType==NetworkInterfaceType.Ppp&&n.OperationalStatus==OperationalStatus.Up);}
+  public static bool Up(){
+ try{return NetworkInterface.GetAllNetworkInterfaces().Any(n=>n.Name==Name&&n.NetworkInterfaceType==NetworkInterfaceType.Ppp&&n.OperationalStatus==OperationalStatus.Up);}
+ catch(NetworkInformationException){return false;}
+ }
  static Task<int> Run(string exe,string args,int timeout,CancellationToken ct){
  return Task.Run(()=>{
  ct.ThrowIfCancellationRequested();
- using(var p=new Process{StartInfo=new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=sys,RedirectStandardOutput=true,RedirectStandardError=true}}){
- p.Start();p.BeginOutputReadLine();p.BeginErrorReadLine();
+ using(var p=new Process{StartInfo=new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=sys}}){
+ p.Start();
  var sw=Stopwatch.StartNew();
- while(!p.WaitForExit(150)){if(ct.IsCancellationRequested||sw.ElapsedMilliseconds>timeout){try{p.Kill();}catch{}ct.ThrowIfCancellationRequested();return -1;}}
+ while(!p.WaitForExit(150)){if(exe==ras && timeout>9000){if((ct.IsCancellationRequested||sw.ElapsedMilliseconds>timeout) && sw.ElapsedMilliseconds%1200<160)Stop().Wait(1200);continue;}if(ct.IsCancellationRequested||sw.ElapsedMilliseconds>timeout){try{p.Kill();}catch{}ct.ThrowIfCancellationRequested();return -1;}}
  return p.ExitCode;
  }});
  }
  static Task<int> PS(string cmd,CancellationToken ct){
  return Run(ps,"-NoLogo -NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; Import-Module ($PSHOME+'\\Modules\\VpnClient\\VpnClient.psd1'); "+cmd+"\"",18000,ct);
  }
- public static async Task<int> Dial(Relay r,CancellationToken ct){
+ static async Task<int> Configure(string Name,Relay r,CancellationToken ct){
  if(!Regex.IsMatch(r.host,@"\A[a-z0-9-]{1,63}\.opengw\.net\z")||r.port<1||r.port>65535)throw new Exception("Адрес отклонён");
+ profiles.Add(Name);
  string args=" -Name '"+Name+"' -ServerAddress '"+r.Addr+"' -TunnelType Sstp -AuthenticationMethod MSChapv2 -EncryptionLevel Required -SplitTunneling:$false -Force";
  int code=await PS("if(Get-VpnConnection -Name '"+Name+"' -ErrorAction SilentlyContinue){Set-VpnConnection"+args+"}else{Add-VpnConnection"+args+"}",ct);
- if(code!=0)return -2;
- return await Run(ras,Name+" vpn vpn",32000,ct);
+  return code;
+ }
+ public static void Prepare(Relay next,CancellationToken ct){
+ prepared=next==null?null:next.Addr;
+ standby="Sakura-Reserve-"+session+"-"+(++sequence);
+ staging=next==null?null:Configure(standby,next,ct);
+ }
+ public static async Task<int> Dial(Relay r,CancellationToken ct){
+ bool staged=staging!=null && await staging==0 && prepared==r.Addr;
+ staging=null;prepared=null;
+ if(staged)Name=standby;
+ else if(await Configure(Name,r,ct)!=0)return -2;
+  // RAS can report a busy port while Windows finishes disconnecting the old route.
+ int dialCode=await Run(ras,Name+" vpn vpn",45000,ct);
+ if(dialCode==633 || dialCode==756){
+ await Task.Delay(450,ct);
+ dialCode=await Run(ras,Name+" vpn vpn",45000,ct);
+ }
+ return dialCode;
  }
  public static Task<int> Stop(){return Run(ras,Name+" /disconnect",9000,CancellationToken.None);}
  public static async Task Cleanup(){
+  if(staging!=null)try{await staging;}catch{}
+ staging=null;prepared=null;
  await Stop();
- await PS("if(Get-VpnConnection -Name '"+Name+"' -ErrorAction SilentlyContinue){Remove-VpnConnection -Name '"+Name+"' -Force}",CancellationToken.None);
+ foreach(string Name in profiles.ToArray()){for(int retry=0;retry<3;retry++){if(0==
+ await PS("if(Get-VpnConnection -Name '"+Name+"' -ErrorAction SilentlyContinue){Remove-VpnConnection -Name '"+Name+"' -Force}",CancellationToken.None)){profiles.Remove(Name);break;}await Task.Delay(500);}}
+ if(profiles.Count>0)throw new Exception("Проверьте оставшиеся профили Windows");
  }
 }
 class Stability {
@@ -118,22 +166,45 @@ class Sakura:Form {
  Dictionary<string,DateTime> cooldown=new Dictionary<string,DateTime>();
  string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SakuraLink");
  DateTime next=DateTime.MinValue;
- Rectangle action=new Rectangle(124,257,272,54);
+ Rectangle action=new Rectangle(92,297,336,56),mini=new Rectangle(424,8,40,36),exit=new Rectangle(468,8,40,36);
+ Point drag;bool moving;int hover;
+ protected override void OnHandleCreated(EventArgs e){
+ base.OnHandleCreated(e);
+ using(var path=new GraphicsPath()){
+ path.AddArc(0,0,36,36,180,90);path.AddArc(484,0,36,36,270,90);path.AddArc(484,604,36,36,0,90);path.AddArc(0,604,36,36,90,90);path.CloseFigure();
+ Region=new Region(path);
+ }}
  NotifyIcon tray=new NotifyIcon();
  public Sakura(){
- Text="Sakura Link";ClientSize=new Size(520,620);FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
- BackColor=Color.FromArgb(25,21,38);DoubleBuffered=true;
+ Text="Sakura Link";ClientSize=new Size(520,640);FormBorderStyle=FormBorderStyle.None;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
+ BackColor=Color.FromArgb(23,19,36);DoubleBuffered=true;
  Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);tray.Icon=Icon;tray.Text=Text;
  tray.Click+=delegate{Show();WindowState=FormWindowState.Normal;Activate();tray.Visible=false;};
  Resize+=delegate{if(WindowState==FormWindowState.Minimized){tray.Visible=true;Hide();}};
  FormClosed+=delegate{tray.Dispose();};
  FormClosing+=delegate(object sender,FormClosingEventArgs e){if(run!=null){closing=true;e.Cancel=true;run.Cancel();}};
- MouseMove+=delegate(object sender,MouseEventArgs e){Cursor=action.Contains(e.Location)?Cursors.Hand:Cursors.Default;};
+  MouseDown+=delegate(object sender,MouseEventArgs e){
+ if(e.Button==MouseButtons.Left&&e.Y<180&&!exit.Contains(e.Location)&&!mini.Contains(e.Location)){moving=true;drag=e.Location;Capture=true;}
+ };
+ MouseUp+=delegate{moving=false;Capture=false;};
+ MouseCaptureChanged+=delegate{if(!Capture)moving=false;};
+ MouseLeave+=delegate{hover=0;Invalidate();};
+ MouseMove+=delegate(object sender,MouseEventArgs e){
+ if(moving){Left+=e.X-drag.X;Top+=e.Y-drag.Y;return;}
+ int h=action.Contains(e.Location)?1:mini.Contains(e.Location)?2:exit.Contains(e.Location)?3:0;
+ if(h!=hover){hover=h;Invalidate();}
+ Cursor=h>0?Cursors.Hand:Cursors.Default;
+ };
+ MouseClick+=delegate(object sender,MouseEventArgs e){
+ if(e.Button!=MouseButtons.Left)return;
+ if(exit.Contains(e.Location))Close();
+ else if(mini.Contains(e.Location))WindowState=FormWindowState.Minimized;
+ };
  MouseClick+=delegate(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Left&&action.Contains(e.Location))Toggle();};
  KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Enter||e.KeyCode==Keys.Space){e.SuppressKeyPress=true;Toggle();}};
  }
  void Txt(Graphics g,string t,float size,Color c,int x,int y,int w,bool bold=false,bool center=false){
- using(var f=new Font("Segoe UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel))
+ using(var f=new Font(bold?"Segoe UI Semibold":"Segoe UI",size,FontStyle.Regular,GraphicsUnit.Pixel))
  using(var b=new SolidBrush(c))using(var fmt=new StringFormat{Alignment=center?StringAlignment.Center:StringAlignment.Near,FormatFlags=StringFormatFlags.NoWrap,Trimming=StringTrimming.EllipsisCharacter})
  g.DrawString(t,f,b,new RectangleF(x,y,w,size*1.8f),fmt);
  }
@@ -151,6 +222,7 @@ class Sakura:Form {
  using(var bg=new LinearGradientBrush(new Rectangle(0,0,520,215),Color.FromArgb(39,30,61),Color.FromArgb(166,96,144),90f))g.FillRectangle(bg,0,0,520,215);
  var rand=new Random(216);
  for(int i=0;i<70;i++)g.FillEllipse(Brushes.LavenderBlush,rand.Next(520),rand.Next(156),1,1);
+ for(int i=7;i>0;i--)using(var halo=new SolidBrush(Color.FromArgb(10,255,185,185)))g.FillEllipse(halo,220-i*8,55-i*8,80+i*16,80+i*16);
  using(var moon=new SolidBrush(live?mint:Color.FromArgb(255,218,214)))g.FillEllipse(moon,222,57,76,76);
  for(int j=0;j<3;j++){
  var pts=new List<Point>{new Point(0,216)};
@@ -158,25 +230,34 @@ class Sakura:Form {
  pts.Add(new Point(520,216));using(var b=new SolidBrush(new[]{Color.FromArgb(107,75,126),Color.FromArgb(62,47,88),BackColor}[j]))g.FillPolygon(b,pts.ToArray());
  }
  using(var branch=new Pen(BackColor,5)){
- g.DrawBezier(branch,530,34,465,105,428,56,342,118);branch.Width=2;g.DrawBezier(branch,465,79,421,77,403,45,380,52);
+ g.DrawBezier(branch,530,62,465,105,428,56,342,118);branch.Width=2;g.DrawBezier(branch,465,79,421,77,403,45,380,52);
  }
- for(int i=0;i<63;i++){int x=rand.Next(350,522);float y=79+(x-440)*(x-440)*.004f-(x-440)*.18f;if(i%3==0){x=rand.Next(374,445);y=52+(x-380)*.35f;}Flower(g,x,y+rand.Next(-14,14),rand.Next(3,10)/12f,i%3==0?pink:Color.FromArgb(237,139+rand.Next(80),187));}
- Flower(g,33,30,1.15f,pink);Txt(g,"Sakura Link",20,Color.White,51,15,235,true);
- Txt(g,state,12,live?mint:pink,332,17,165,true,true);
- Txt(g,title,24,Color.White,10,180,500,true,true);Txt(g,detail,14,muted,12,218,496,false,true);
- Box(g,124,257,272,54,52,live?mint:pink);Txt(g,cleaning?"Отключение…":run==null?"Подключиться":live?"Отключиться":"Отменить",18,BackColor,124,271,272,true,true);
- Box(g,22,337,476,105,28,Color.FromArgb(42,35,58));
- string[] names={"Сервер","Отклик","Разброс","Смены"},vals={location,lag,spread,swaps.ToString()};int[] pos={37,209,310,419,493};
- for(int i=0;i<4;i++){Txt(g,names[i],13,muted,pos[i],357,pos[i+1]-pos[i]);Txt(g,vals[i],16,Color.White,pos[i],383,pos[i+1]-pos[i],true);}
- Txt(g,"VPN GATE    /    SSTP",12,pink,27,463,240,true);Txt(g,"АВТО  ·  15 МИН",12,muted,372,463,145,true);
- Txt(g,pool,15,Color.White,27,489,465);
- Txt(g,"Отклик измеряется до VPN перед подключением.",13,muted,27,519,470);
- Txt(g,note,13,muted,27,560,470);Txt(g,"При обрыве возможны прямой трафик и потеря матча.",13,muted,27,581,470);
+ for(int i=0;i<63;i++){int x=rand.Next(350,522);float y=80+(x-440)*(x-440)*.004f-(x-440)*.18f;if(i%3==0){x=rand.Next(374,445);y=52+(x-380)*.35f;}Flower(g,x,y+rand.Next(-14,14),rand.Next(3,10)/12f,i%3==0?pink:Color.FromArgb(237,139+rand.Next(80),187));}
+ g.DrawIcon(Icon,new Rectangle(19,12,31,31));
+ Txt(g,"Sakura Link",18,Color.White,57,14,180,true);
+ if(hover>=2)Box(g,hover==2?424:468,8,40,36,18,Color.FromArgb(48,255,190,210));
+ using(var pen=new Pen(Color.WhiteSmoke,1.6f)){
+ g.DrawLine(pen,438,27,450,27);g.DrawLine(pen,483,21,493,31);g.DrawLine(pen,493,21,483,31);}
+ Box(g,195,169,130,28,28,Color.FromArgb(47,39,65));
+ Txt(g,state,11,live?mint:pink,195,175,130,true,true);
+ Txt(g,title,28,Color.White,8,207,504,true,true);Txt(g,detail,14,muted,12,251,496,false,true);
+ var accent=live?mint:pink;
+ for(int i=4;i>0;i--)Box(g,92-i*3,297-i*2,336+i*6,56+i*5,56+i*4,Color.FromArgb(6,accent));
+ Box(g,92,297,336,56,55,hover==1?ControlPaint.Light(accent):accent);
+ Txt(g,cleaning?"Отключение…":run==null?"Подключиться":live?"Отключиться":"Отменить",18,BackColor,92,312,336,true,true);
+ Box(g,24,382,472,98,32,Color.FromArgb(40,33,56));
+ string[] names={"Сервер","Отклик","Разброс","Смены"},vals={location,lag,spread,swaps.ToString()};int[] pos={43,213,315,414,493};
+ for(int i=0;i<4;i++){
+ Txt(g,names[i],13,muted,pos[i],401,pos[i+1]-pos[i]);Txt(g,vals[i],16,Color.White,pos[i],429,pos[i+1]-pos[i],true);}
+ Txt(g,"VPN GATE     /     SSTP",12,pink,31,502,240,true);Txt(g,"АВТО  ·  15 МИН",12,muted,375,502,140,true);
+ Txt(g,pool,15,Color.White,31,526,465);
+ Txt(g,"Отклик измеряется до VPN перед подключением.",13,muted,31,551,470);
+ Txt(g,note,12,muted,31,588,470);Txt(g,"При обрыве возможны прямой трафик и потеря матча.",12,muted,31,607,470);
  }
  static async Task<string> Fetch(string url,int seconds,CancellationToken ct){
  using(var h=new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false})
  using(var client=new HttpClient(h){Timeout=TimeSpan.FromSeconds(seconds),MaxResponseContentBufferSize=5000000}){
- client.DefaultRequestHeaders.UserAgent.ParseAdd("SakuraLink/0.1");
+ client.DefaultRequestHeaders.UserAgent.ParseAdd("SakuraLink/0.2");
  using(var result=await client.GetAsync(url,ct)){result.EnsureSuccessStatusCode();return await result.Content.ReadAsStringAsync();}
  }}
  async Task UpdateList(CancellationToken ct){
@@ -209,21 +290,43 @@ class Sakura:Form {
  }
  static async Task<bool> Healthy(CancellationToken ct){
  if(!Link.Up())return false;
- var checks=await Task.WhenAll(Check("https://www.apple.com/library/test/success.html","Success",ct),Check("https://www.gstatic.com/generate_204","",ct),Check("https://www.cloudflare.com/cdn-cgi/trace","ip=",ct));
- return checks.Any(b=>b)&&Link.Up();
+ using(var cancel=CancellationTokenSource.CreateLinkedTokenSource(ct)){
+ var checks=new List<Task<bool>>{
+ Check("https://www.apple.com/library/test/success.html","Success",cancel.Token),
+ Check("https://www.gstatic.com/generate_204","",cancel.Token),
+ Check("https://www.cloudflare.com/cdn-cgi/trace","ip=",cancel.Token)};
+ while(checks.Count>0){
+ var done=await Task.WhenAny(checks);
+ if(await done){cancel.Cancel();return Link.Up();}
+ checks.Remove(done);
  }
+ return false;
+ }}
  async Task MonitorLink(Relay r,CancellationToken ct){
- var guard=new Stability();DateTime began=DateTime.Now;
+ var guard=new Stability();var elapsed=Stopwatch.StartNew();
+ long nextCheck=6500;int missing=0;
+ Task<bool> check=null;Task refresh=null;
+ using(var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct)){
+ try{
  for(;;){
- await Task.Delay(6500,ct);
- bool ok=await Healthy(ct);
- ct.ThrowIfCancellationRequested();
+ await Task.Delay(125,ct);
+ // An absent PPP adapter is a hard failure; a slow HTTP request is not.
+ if(!Link.Up()){if(++missing>=2)return;continue;}
+ missing=0;
+ if(check==null && elapsed.ElapsedMilliseconds>=nextCheck)check=Healthy(lifetime.Token);
+ if(check!=null&&check.IsCompleted){
+ bool ok=await check;check=null;
  if(guard.Failed(ok))return;
- if(ok){ShowState("Подключено",r.host+"   ·   "+(DateTime.Now-began).ToString(@"hh\:mm\:ss"),true);await UpdateList(ct);}
+ nextCheck=elapsed.ElapsedMilliseconds+(ok?6500:1200);
+ if(ok)ShowState("Подключено",r.host+"   ·   "+elapsed.Elapsed.ToString(@"hh\:mm\:ss"),true);
  else ShowState("Проверка связи","Ждём подтверждения сбоя перед сменой сервера",true);
+ }
+ if(DateTime.UtcNow>=next&&(refresh==null||refresh.IsCompleted))refresh=UpdateList(lifetime.Token);
+ }
+ }finally{lifetime.Cancel();}
  }}
  async Task Work(CancellationToken ct){
- int errors=0;
+ int errors=0;bool recovering=false;
  while(true){
  ct.ThrowIfCancellationRequested();
  ShowState("Обновляем список","Загружаем публичные адреса VPN Gate");
@@ -238,24 +341,31 @@ class Sakura:Form {
  for(int j=0;j<ok.Length;j++)if(ok[j])ready.Add(batch[j]);
  }
  int tried=0;
- foreach(var r in ready.OrderBy(r=>r.rank)){
+  ready=ready.OrderBy(r=>r.rank).ToList();
+ ShowState("Проверяем резерв","Проверка сертификатов и времени отклика");
+ var shortlist=ready.Take(8).ToArray();
+ var valid=await Task.WhenAll(shortlist.Select(r=>r.CheckTls(ct)));
  ct.ThrowIfCancellationRequested();
- if(++tried>6)break;
+ ready=shortlist.Where((r,i)=>valid[i]).OrderBy(r=>r.rank).Concat(ready.Skip(8)).ToList();
+ for(int cursor=0;cursor<ready.Count;cursor++){var r=ready[cursor];
+ ct.ThrowIfCancellationRequested();
+ ++tried;if(tried>8)break;
  location=r.Country;lag=Math.Round(r.ms)+" мс";spread=Math.Round(r.jitter)+" мс";
- ShowState("Подключаемся",r.Addr+"   ·   В резерве: "+(ready.Count-tried));
+ ShowState("Подключаемся",r.Addr+"   ·   В резерве: "+(ready.Count-cursor-1));
  attempted=true;
  int code=await Link.Dial(r,ct);
- if(code==-2)throw new Exception("Windows не удалось настроить SSTP. Проверьте службу VPN.");
+ ct.ThrowIfCancellationRequested();if(code==-2)throw new Exception("Windows не удалось настроить SSTP. Проверьте службу VPN.");
  if(code==0){
- await Task.Delay(1500,ct);
+ for(int poll=0;poll<25&&!Link.Up();poll++)await Task.Delay(80,ct);
  if(await Healthy(ct)||await Healthy(ct)||await Healthy(ct)){
- errors=0;ShowState("Подключено",r.host,true);
- await MonitorLink(r,ct);ct.ThrowIfCancellationRequested();swaps++;
+ if(recovering){swaps++;recovering=false;} errors=0;tried=0;
+ Link.Prepare(ready.Skip(cursor+1).FirstOrDefault(),ct);ShowState("Подключено",r.host,true);
+ await MonitorLink(r,ct);ct.ThrowIfCancellationRequested();recovering=true;
  }
  }
  cooldown[r.host]=DateTime.UtcNow.AddMinutes(4);
  ShowState("Ищем замену",code==0?"Нет стабильной связи":"Windows: "+code+"  ·  Пробуем следующий сервер");
- await Link.Stop();await Task.Delay(1200,ct);
+ if(code!=0||Link.Up()){await Link.Stop();await Task.Delay(code==756?2000:250,ct);}for(int poll=0;poll<15&&Link.Up();poll++)await Task.Delay(80,ct);
  if(Link.Up())throw new Exception("Отключите Sakura-Auto в настройках VPN Windows.");
  }
  int retry=Math.Min(120,15*(1<<Math.Min(3,errors++)));
@@ -264,15 +374,15 @@ class Sakura:Form {
  }}
  async void Toggle(){
  if(run!=null){run.Cancel();cleaning=true;Invalidate();return;}
- if(Link.Up()){MessageBox.Show("Отключите оставшееся соединение Sakura-Auto в Windows.");return;}
+ if(Link.AnyUp()){MessageBox.Show("Отключите оставшееся соединение Sakura-Auto в Windows.");return;}
  run=new CancellationTokenSource();next=DateTime.MinValue;swaps=0;cooldown.Clear();attempted=false;
  string result="Автоподбор по качеству связи с этого ПК";
  try{await Work(run.Token);}
  catch(OperationCanceledException){}
- catch(Exception ex){result=ex.Message;}
+ catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.ToString());result=ex.Message;}
  {
  cleaning=true;Invalidate();
- if(attempted)try{await Link.Cleanup();if(Link.Up())result="Отключите Sakura-Auto в параметрах VPN Windows.";}catch{result="Проверьте состояние VPN в параметрах Windows.";}
+ if(attempted)try{await Link.Cleanup();if(Link.AnyUp())result="Отключите Sakura-Auto в параметрах VPN Windows.";}catch{result="Проверьте состояние VPN в параметрах Windows.";}
  run.Dispose();run=null;cleaning=false;lag=spread="—";location="Автовыбор";
  ShowState(result.StartsWith("Отключите")?"Проверьте VPN":"Отключено",result);
  if(closing)Close();
@@ -285,5 +395,13 @@ class Sakura:Form {
  Application.Run(new Sakura());
  }}
 }
+
+
+
+
+
+
+
+
 
 
