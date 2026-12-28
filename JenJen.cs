@@ -19,7 +19,7 @@ using System.Globalization;
 
 [assembly: System.Reflection.AssemblyTitle("Jen Jen Link")]
 [assembly: System.Reflection.AssemblyProduct("Jen Jen Link")]
-[assembly: System.Reflection.AssemblyVersion("0.8.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.9.0.0")]
 class Quality {
  public int good,bad,seconds,ms,prior;public long when;
  public double Adjust(double raw){
@@ -448,7 +448,7 @@ class JenJen:Form {
  static async Task<string> Fetch(string url,int seconds,CancellationToken ct){
  using(var h=new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate})
  using(var client=new HttpClient(h){Timeout=TimeSpan.FromSeconds(seconds),MaxResponseContentBufferSize=url.StartsWith("https://raw.githubusercontent.com/")?16000000:5000000}){
- client.DefaultRequestHeaders.UserAgent.ParseAdd("JenJenLink/0.8.0");
+ client.DefaultRequestHeaders.UserAgent.ParseAdd("JenJenLink/0.9.0");
  using(var result=await client.GetAsync(url,ct)){result.EnsureSuccessStatusCode();return await result.Content.ReadAsStringAsync();}
  }}
 
@@ -702,7 +702,7 @@ class JenJen:Form {
  Func<string,int,int,Button> button=(t,x,y)=>{
  var b=new Button{Text=t,Left=x,Top=y,Width=205,Height=37,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(60,42,73),ForeColor=pink};
  f.Controls.Add(b);return b;};
- label("Без регистрации    ·    VPN Gate и VPNBook по UDP",18);
+ label("UDP без аккаунта · RiseupVPN, VPN Gate и VPNBook",18);
  label("В режиме SSTP доступен только VPN Gate.",44);
  label("Proton Free    ·    сохранено серверов "+Personal().Count,92);
  label("Windows → OpenVPN → UDP → Free server configs",119);
@@ -751,11 +751,67 @@ class JenJen:Form {
  else if(DateTime.UtcNow>refreshBooks.AddMinutes(15))books.Clear();
  return books;
  }
+
+ // Riseup's LEAP API v3. Use only explicitly published OpenVPN UDP ports.
+ public class RiseCatalog {public RiseGateway[] gateways {get;set;} public Dictionary<string,RiseCity> locations {get;set;}}
+ public class RiseCity {public string country_code {get;set;}}
+ public class RiseGateway {public string location {get;set;} public string host {get;set;} public string ip_address {get;set;} public RiseCapabilities capabilities {get;set;}}
+ public class RiseCapabilities {public RiseTransport[] transport {get;set;}}
+ public class RiseTransport {public string type {get;set;} public string[] protocols {get;set;} public string[] ports {get;set;}}
+ public static List<Relay> RiseEntries(string json){
+ var rows=new List<Relay>();
+ try{
+ var reader=new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=524288,RecursionLimit=16};
+ var doc=reader.Deserialize<RiseCatalog>(json);
+ if(doc==null||doc.gateways==null||doc.locations==null)return rows;
+ foreach(var entry in doc.gateways){
+ IPAddress ip;RiseCity city;
+ if(entry==null||entry.capabilities==null||entry.capabilities.transport==null||
+ !Regex.IsMatch(entry.host??"",@"\Avpn[0-9]{1,4}-[a-z]{3,6}\.riseup\.net\z")||
+ !IPAddress.TryParse(entry.ip_address,out ip)||!Relay.Public(ip)||ip.ToString()!=entry.ip_address||
+ !doc.locations.TryGetValue(entry.location??"",out city)||city==null||!Regex.IsMatch(city.country_code??"",@"\A[A-Z]{2}\z"))continue;
+ if(!entry.capabilities.transport.Any(x=>x!=null&&x.type=="openvpn"&&x.protocols!=null&&x.protocols.Contains("udp")&&x.ports!=null&&new[]{"1194","80","53"}.All(p=>x.ports.Contains(p))))continue;
+ if(rows.Any(r=>r.host==entry.host||r.udpIp==entry.ip_address))continue;
+ rows.Add(new Relay{host=entry.host,udpIp=entry.ip_address,cc=city.country_code,provider="RiseupVPN",port=1194,speed=50});
+ if(rows.Count==64)break;
+ }
+ }catch(ArgumentException){}catch(InvalidOperationException){}
+ return rows;
+ }
+ List<Relay> riseCache=new List<Relay>();
+ DateTime nextRise;
+ string riseCa,riseAuth;
+ DateTime renewRise;
+ async Task<List<Relay>> LoadRise(CancellationToken ct){
+ if(DateTime.UtcNow<nextRise)return riseCache;
+ using(var budget=CancellationTokenSource.CreateLinkedTokenSource(ct)){
+ budget.CancelAfter(9000);
+ try{
+ const string api="https://api.black.riseup.net/3/";
+ var rows=RiseEntries(await Fetch(api+"config/eip-service.json",5,budget.Token));
+ if(rows.Count==0)throw new FormatException();
+ if(riseCa==null)riseCa=await Fetch("https://black.riseup.net/ca.crt",4,budget.Token);
+ if(riseAuth==null||DateTime.UtcNow>=renewRise){
+ riseAuth=await Fetch(api+"cert",5,budget.Token);
+ renewRise=DateTime.UtcNow.AddHours(1);
+ }
+ foreach(var r in rows)UdpGate.SetRise(r,riseCa,riseAuth);
+ riseCache=rows;nextRise=DateTime.UtcNow.AddMinutes(15);
+ }catch{
+ ct.ThrowIfCancellationRequested();
+ if(DateTime.UtcNow>=renewRise||DateTime.UtcNow>nextRise.AddMinutes(15))riseCache.Clear();
+ }
+ }
+ return riseCache;
+ }
+
+
  static List<Relay> Fair(IEnumerable<Relay> sorted){
  return sorted.GroupBy(r=>r.provider).SelectMany(g=>g.Select((r,i)=>new{r,i})).OrderBy(x=>x.i).Select(x=>x.r).ToList();
  }
 
 
+ static double ProbeDelay(double[] delays,int i){return i>=0&&i<delays.Length?delays[i]:155;}
  static async Task<double> Estimate(Relay r,CancellationToken ct){
  var times=new List<long>();
  try{using(var p=new Ping()){
@@ -766,12 +822,13 @@ class JenJen:Form {
  else if(i==0)break;
  }
  }}catch(PingException){}
- if(times.Count==0)return 75;
+ if(times.Count==0)return 145;
  return Math.Min(200,times.Average()+.5*(times.Max()-times.Min())+20*(3-times.Count));
  }
  async Task<List<Relay>> UdpList(CancellationToken ct){
  if(UdpGate.Adapter()!=null||UdpGate.OtherClient())throw new Exception("Завершите другое соединение OpenVPN.");
  var extraTask=LoadBook(ct);
+ var riseTask=LoadRise(ct);
  string file=Path.Combine(dir,"udp.csv");
  string csv="";
  try{if(File.GetLastWriteTimeUtc(file)>DateTime.UtcNow.AddHours(-6)&&new FileInfo(file).Length<5000000)csv=File.ReadAllText(file);}catch{}
@@ -800,7 +857,7 @@ class JenJen:Form {
  }
  }catch{}
  var list=saved.GroupBy(x=>x.udpIp).Select(g=>g.First()).ToList();
- list.AddRange(Personal());list.AddRange(await extraTask);
+ list.AddRange(Personal());list.AddRange(await extraTask);list.AddRange(await riseTask);
  foreach(var x in list){
  x.rank=150+(x.old?20:0)+Math.Min(32,x.load*.1)+90/Math.Sqrt(Math.Max(1,x.speed));
  Quality q;
@@ -810,7 +867,7 @@ class JenJen:Form {
  var shortList=Fair(list.OrderBy(r=>book.Rate(r)-((Gaming?Near(r):Europe(r))?40:0))).Take(24).ToList();
  var delay=await Task.WhenAll(shortList.Select(r=>Estimate(r,ct)));
  ct.ThrowIfCancellationRequested();
- foreach(var r in list){int i=shortList.IndexOf(r);r.rank+=i<0?delay[i]:95;}
+ foreach(var r in list){int i=shortList.IndexOf(r);r.rank+=ProbeDelay(delay,i);}
  relays=list;pool="UDP · Источников "+list.Select(x=>x.provider).Distinct().Count();
  Invalidate();
  if(list.Count==0)throw new Exception("Нет совместимых серверов UDP. Выберите SSTP.");
@@ -1083,7 +1140,9 @@ class JenJen:Form {
  return n==null?-1:(int)first;
  }
  static bool PreferGameVpn(RouteResult vpn,RouteResult plain){
- return Playable(vpn,plain)&&plain!=null&&vpn.score+5<=plain.score;
+ if(plain==null||!Playable(vpn,plain))return false;
+ // A clean path may trade a small amount of latency for fewer missed replies.
+ return vpn.score+5<=plain.score||(plain.missing>0&&vpn.ping<=plain.ping+25&&vpn.jitter<=25);
  }
  async Task SplitWork(CancellationToken ct){
  if(GameOpen())throw new Exception("Запустите подбор до открытия игры.");
@@ -1097,7 +1156,7 @@ class JenJen:Form {
  ct.ThrowIfCancellationRequested();
  if(splitBase==null)throw new Exception("Нет устойчивых ответов Epic. Повторите позже.");
  var list=await UdpList(ct);
- var candidates=Fair(list.OrderBy(r=>book.Rate(r)-(Near(r)?40:0))).Take(8);
+ var candidates=Fair(list.OrderBy(r=>book.Rate(r)-(Near(r)?40:RegionIndex==9&&Europe(r)?25:0))).Take(8);
  int attempts=0;
  foreach(var r in candidates){
  ct.ThrowIfCancellationRequested();
@@ -1108,11 +1167,15 @@ class JenJen:Form {
  var tunnel=await Measure(splitTarget,ct);
  bool via=PreferGameVpn(tunnel,splitBase);
  if(via){
- tunnel=await Measure(splitTarget,ct);
+ tunnel=await Measure(splitTarget,ct,false,50);
  via=PreferGameVpn(tunnel,splitBase);
  }
  ct.ThrowIfCancellationRequested();
  if(GameOpen())await StopForSearch(ct);
+ if(!via&&splitBase.missing>0&&attempts<Math.Min(4,list.Count)){
+ pending="Есть пропуски · Сравним другой VPN";
+ await StopForSearch(ct);continue;
+ }
  if(!via){
  ShowState("Разделяем трафик","Подтвердите запрос Windows до запуска игры");
  var nic=UdpGate.Adapter();
@@ -1128,7 +1191,7 @@ class JenJen:Form {
  location=via?"Fortnite через VPN":"Fortnite напрямую";
  splitLive=true;
  string state="Discord и браузер · "+r.provider+" · "+r.Country;
- pending="До игры · "+point.region+" · "+Regions[chosen]+" · "+(via?"Общий VPN":"Раздельно");
+ pending=(point.missing>0?"Есть пропуски · ":"До игры · ")+point.region+" · "+Regions[chosen]+" · "+(via?"Общий VPN":"Раздельно");
  ShowState("Подключено",state,true);
  var guard=new Stability();
  for(int tick=1;;tick++){
@@ -1306,9 +1369,10 @@ class JenJen:Form {
  }
  var ordered=choices.OrderBy(r=>book.Rate(r)-(Near(r)?40:0)+(udp?0:RegionalBias(r))).ToList();
  if(udp)ordered=Fair(ordered);
- for(int start=0;start<ordered.Count&&selected==null;start+=3){
+ int width=udp?Math.Max(3,ordered.Select(x=>x.provider).Distinct().Count()):3;
+ for(int start=0;start<ordered.Count&&selected==null;start+=width){
  var results=new List<RouteResult>();
- foreach(var r in ordered.Skip(start).Take(3)){
+ foreach(var r in ordered.Skip(start).Take(width)){
  if(current!=null){await StopForSearch(ct);current=null;}
  checkedCount++;
  if(!await StartCandidate(r,"Попытка "+checkedCount,ct))continue;
@@ -1339,7 +1403,7 @@ class JenJen:Form {
  int index=Array.FindIndex(targets,x=>mode==2||x.StartsWith("ping-"+option.region.ToLowerInvariant()+"."));
  if(index<0)throw new Exception("Неизвестная игровая площадка.");
  ShowState("Контрольный замер",current.Country+"  ·  "+option.region+"  ·  Не запускайте игру");
- var final=await Measure(targets[index],ct);
+ var final=await Measure(targets[index],ct,false,50);
  ct.ThrowIfCancellationRequested();
  if(final!=null)Remember(current,final);
  if((mode==Smart?Improves(final,before[index]):Playable(final,before[index]))&&Link.Up()){
@@ -1553,6 +1617,14 @@ static class UdpGate {
  if(!Regex.IsMatch(user,@"\A[a-zA-Z0-9._+@-]{1,128}\z")||!Regex.IsMatch(pass,@"\A[^\s<>\x00-\x1f]{4,192}\z"))throw new FormatException();
  return "auth-nocache\n<auth-user-pass>\n"+user+"\n"+pass+"\n</auth-user-pass>\n";
  }
+ public static void SetRise(Relay r,string ca,string auth){
+ string authData=auth.Replace("\r","");
+ string cert=Pem("<cert>"+authData.Substring(authData.IndexOf("-----BEGIN CERTIFICATE-----",StringComparison.Ordinal)).Trim()+"</cert>","cert","CERTIFICATE");
+ string privateData=Regex.Match(authData,@"-----BEGIN RSA PRIVATE KEY-----[a-zA-Z0-9+/=\n]+-----END RSA PRIVATE KEY-----").Value;
+ r.profile=BaseUdp(r.udpIp,1194)+"auth SHA512\nverify-x509-name "+r.host.Split('.')[0]+" name\ntls-version-min 1.2\nserver-poll-timeout 6\nremote "+r.udpIp+" 80\nremote "+r.udpIp+" 53\n"+
+ Pem("<ca>"+ca.Trim()+"</ca>","ca","CERTIFICATE","gl/gaV0BNOe3yA3WJM8zeA2OXn+9eCygyKh+JOEItGg=")+cert+Pem("<key>"+privateData+"</key>","key","RSA PRIVATE KEY");
+ }
+
  static string BaseUdp(string ip,int port){
  return "client\ndev tun\nproto udp4\nnobind\nremote "+ip+" "+port+"\nremote-cert-tls server\ndata-ciphers AES-256-GCM:AES-128-GCM\ndisable-dco\nroute-nopull\nredirect-gateway def1\nconnect-retry-max 1\nconnect-timeout 10\nverb 3\n";
  }
@@ -1611,7 +1683,7 @@ static class UdpGate {
  var dir=Path.Combine(root,"config");Directory.CreateDirectory(dir);
  var name="JenJen-"+Guid.NewGuid().ToString("N").Substring(0,12);
  path=Path.Combine(dir,name+".ovpn");
- bool personal=r.provider=="Proton Free";
+ bool personal=r.provider=="Proton Free"||r.provider=="RiseupVPN";
  if(personal){
  var acl=new System.Security.AccessControl.FileSecurity();
  acl.SetAccessRuleProtection(true,false);

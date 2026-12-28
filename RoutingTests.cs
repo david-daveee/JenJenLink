@@ -15,10 +15,19 @@ class RoutingTests {
  static object Grade(params long[] values){return Call("Grade",values.ToList(),8);}
  static double Score(object result){return (double)result.GetType().GetField("score").GetValue(result);}
  static void Main(){
- var mixed=new List<Relay>{new Relay(),new Relay(),new Relay{provider="Proton Free"},new Relay{provider="VPNBook"}};
+ Assert((double)Call("ProbeDelay",new double[]{23.0},0)==23&&(double)Call("ProbeDelay",new double[]{23.0},-1)==155,"use live delay and keep unmeasured candidates");
+ var sample=@"{""locations"":{""Paris"":{""country_code"":""FR""}},""gateways"":[{""location"":""Paris"",""ip_address"":""8.8.8.8"",""host"":""vpn02-par.riseup.net"",""capabilities"":{""transport"":[{""type"":""openvpn"",""ports"":[""53"",""80"",""1194""],""protocols"":[""udp""]}]}}]}";
+ Assert(JenJen.RiseEntries(sample).Single().cc=="FR","LEAP UDP profiles");
+ Assert(JenJen.RiseEntries(sample.Replace("riseup.net","example.net")).Count==0,"reject unrelated host");
+ Assert(JenJen.RiseEntries(sample.Replace("8.8.8.8","192.168.0.1")).Count==0,"reject private IP");
+ Assert(JenJen.RiseEntries(sample.Replace("udp","tcp")).Count==0,"require UDP");
+ Assert(JenJen.RiseEntries(sample.Replace("1194","992")).Count==0,"only published ports");
+ Assert(JenJen.RiseEntries("{}").Count==0,"missing catalog");
+
+ var mixed=new List<Relay>{new Relay(),new Relay(),new Relay{provider="Proton Free"},new Relay{provider="VPNBook"},new Relay{provider="RiseupVPN"}};
  var fair=(List<Relay>)Call("Fair",mixed);
- Assert(fair.Take(3).Select(r=>r.provider).Distinct().Count()==3&&fair[3]==mixed[1],"round robin with stable order");
- Assert(((List<Relay>)Call("Fair",mixed.Where(r=>r.provider!="Proton Free"))).Count==3,"no account needed");
+ Assert(fair.Take(4).Select(r=>r.provider).Distinct().Count()==4&&fair[4]==mixed[1],"round robin with stable order");
+ Assert(((List<Relay>)Call("Fair",mixed.Where(r=>r.provider!="Proton Free"))).Count==4,"no account needed");
  string example="{\"hostname\":\"de20.vpnbook.com\",\"ipAddress\":\"8.8.8.8\",\"countryCode\":\"DE\"}";
  Assert(UdpGate.BookEntries(example+example).Count==1,"unique book server");
  Assert(UdpGate.BookEntries(example.Replace("8.8.8.8","127.0.0.1")+example.Replace("vpnbook.com","test.example")).Count==0,"reject local and foreign servers");
@@ -37,6 +46,10 @@ class RoutingTests {
  Assert((bool)Call("PreferGameVpn",Grade(40,40,40,40,40,40,40,40),direct50),"split allows faster healthy VPN");
  Assert(!(bool)Call("PreferGameVpn",Grade(35,35,35,35,35,35,35),direct50),"split rejects VPN loss");
  Assert(!(bool)Call("PreferGameVpn",null,direct50),"missing VPN measurement keeps game direct");
+ var missed=Call("Grade",Enumerable.Repeat(60L,49).ToList(),50);
+ Assert((bool)Call("PreferGameVpn",Grade(75,75,75,75,75,75,75,75),missed),"allow modest latency cost for clean route");
+ Assert(!(bool)Call("PreferGameVpn",Grade(90,90,90,90,90,90,90,90),missed),"reject large penalty");
+ Assert(!(bool)Call("Playable",missed,direct50),"reject 49 of 50 in final VPN check");
  var stable=Grade(48,49,48,47,48,49,48,48);
  var jitter=Grade(34,35,34,36,34,35,123,35);
  var loss=Grade(26,25,23,26,24,27,25);
