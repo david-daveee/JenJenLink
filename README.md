@@ -1,6 +1,10 @@
 # Sakura Link · 0.3.0 beta
 
-[Скачать Sakura Link для Windows x64](https://github.com/david-daveee/SakuraLink/releases/download/v0.3.0/SakuraLink.exe) · [Релиз и архив](https://github.com/david-daveee/SakuraLink/releases/tag/v0.3.0)
+[**Скачать установщик для Windows x64**](https://github.com/david-daveee/SakuraLink/releases/download/v0.3.0/SakuraLink-Setup.exe)
+
+Откройте скачанный SakuraLink-Setup.exe. Он установит программу для текущего пользователя, создаст ярлыки на рабочем столе и в меню «Пуск» и запустит приложение. Для подключения нажмите «Подключиться». Для удаления закройте программу и выберите Sakura Link в списке установленных приложений Windows. Локальная история качества сохраняется. Установщик без цифровой подписи.
+
+[Скачать без установки для Windows x64](https://github.com/david-daveee/SakuraLink/releases/download/v0.3.0/SakuraLink.exe) · [Релиз и архив](https://github.com/david-daveee/SakuraLink/releases/tag/v0.3.0)
 
 История качества хранится локально. При загрузке рейтинга записи старше 14 дней игнорируются. Каталог дополняется недавними записями за сутки. При активном соединении можно нажать «Сменить сервер».
 
@@ -41,3 +45,5 @@ VPN Gate — публичные узлы добровольцев. [Проект
 
 
 
+
+Для сборки установщика после build.cmd выполните `makensis Setup.nsi` в той же папке с помощью NSIS 3.13.
