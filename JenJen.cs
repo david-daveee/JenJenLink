@@ -19,7 +19,7 @@ using System.Globalization;
 
 [assembly: System.Reflection.AssemblyTitle("Jen Jen Link")]
 [assembly: System.Reflection.AssemblyProduct("Jen Jen Link")]
-[assembly: System.Reflection.AssemblyVersion("0.9.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.10.0.0")]
 class Quality {
  public int good,bad,seconds,ms,prior;public long when;
  public double Adjust(double raw){
@@ -121,7 +121,7 @@ class Relay { public string provider="VPN Gate";public string udpIp,profile; pub
  await connect;
  using(var tls=new System.Net.Security.SslStream(c.GetStream(),false)){
  var timer=Stopwatch.StartNew();
- var handshake=tls.AuthenticateAsClientAsync(host);
+ var handshake=tls.AuthenticateAsClientAsync(host,null,System.Security.Authentication.SslProtocols.Tls12,false);
  if(await Task.WhenAny(handshake,Task.Delay(2700,ct))!=handshake)return false;
  await handshake;
  rank+=timer.Elapsed.TotalMilliseconds*0.35;
@@ -303,8 +303,8 @@ class JenJen:Form {
  NotifyIcon tray=new NotifyIcon();
  LocalBook book;int answered;bool manual;Rectangle swap=new Rectangle(285,309,202,54);
  public JenJen(){book=new LocalBook(dir);
- try{var saved=File.ReadAllLines(Path.Combine(dir,"mode.txt"));int selected;if(int.TryParse(saved[0],out selected)&&selected>0&&selected<Regions.Length&&selected!=2)mode=selected;else if(saved[0]=="2"&&ValidHost(saved[1])){mode=2;custom=saved[1];}
- if(mode==Split)detail=SplitHint;else if(mode==Smart)detail="Проверим регионы. Если нужно, подключим VPN.";else if(Gaming)detail="IP будет меняться. Дождитесь окончания подбора.";}catch{}
+ try{var saved=File.ReadAllLines(Path.Combine(dir,"mode.txt"));mode=SavedMode(saved);if(mode==2)custom=saved[1];}catch{mode=Full;}
+ if(mode==Full)detail=FullHint;else if(mode==Split)detail=SplitHint;else if(mode==Smart)detail="Проверим регионы. Если нужно, подключим VPN.";else if(Gaming)detail="IP будет меняться. Дождитесь окончания подбора.";
  Text="Jen Jen Link";ClientSize=new Size(520,690);FormBorderStyle=FormBorderStyle.None;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
  BackColor=Color.FromArgb(23,19,36);DoubleBuffered=true;
   using(var data=typeof(JenJen).Assembly.GetManifestResourceStream("JenJen.ico"))
@@ -448,7 +448,7 @@ class JenJen:Form {
  static async Task<string> Fetch(string url,int seconds,CancellationToken ct){
  using(var h=new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate})
  using(var client=new HttpClient(h){Timeout=TimeSpan.FromSeconds(seconds),MaxResponseContentBufferSize=url.StartsWith("https://raw.githubusercontent.com/")?16000000:5000000}){
- client.DefaultRequestHeaders.UserAgent.ParseAdd("JenJenLink/0.9.0");
+ client.DefaultRequestHeaders.UserAgent.ParseAdd("JenJenLink/0.10.0");
  using(var result=await client.GetAsync(url,ct)){result.EnsureSuccessStatusCode();return await result.Content.ReadAsStringAsync();}
  }}
 
@@ -597,7 +597,7 @@ class JenJen:Form {
  bool pin=GameOpen();
  if(pin!=autoPinned){
  autoPinned=pin;manual=false;target=null;verify=null;
- pending=pin?"Игра запущена  ·  Автосмена заблокирована":"";
+ pending=pin?"Игра запущена  ·  Автосмена заблокирована":mode==Full?"При подключении · Epic Games и Discord доступны":"";
  ShowState("Подключено",r.host,true);
  }
  }
@@ -621,7 +621,7 @@ class JenJen:Form {
   if(!prepared&&queue.Count>cursor+1){
  Link.Prepare(queue[cursor+1],ct);prepared=true;
  }
- if(!scanning&&r.quickStart&&!upgradeUsed&&target==null&&queue.Count>cursor+1){
+ if(mode!=Full&&!scanning&&r.quickStart&&!upgradeUsed&&target==null&&queue.Count>cursor+1){
  upgradeUsed=true;
  target=queue.Skip(cursor+1).Where(x=>x.validated&&IdleGuard.Better(book.Rate(r),book.Rate(x))).OrderBy(x=>book.Rate(x)).FirstOrDefault();
  if(target!=null){pending="Быстрее: "+target.Country+"  ·  Ждём паузы";Invalidate();}
@@ -942,7 +942,7 @@ class JenJen:Form {
  }finally{if(!ct.IsCancellationRequested){scanning=false;Invalidate();}}
  }
 
- static readonly string[] Regions={"Обычный VPN","Европа","Другая игра","США · Восток","США · Центр","США · Запад","Бразилия","Азия","Океания","Ближний Восток","Авто · напрямую или VPN","Игра + VPN"};
+ static readonly string[] Regions={"Обычный VPN","Европа","Другая игра","США · Восток","США · Центр","США · Запад","Бразилия","Азия","Океания","Ближний Восток","Авто · напрямую или VPN","Игра + VPN","Всегда через VPN"};
  static readonly string[] Zones={"","de fr gb","","va oh","tx ia mx","ncal or","sao","tok","syd","bah mum il"};
  bool installing;
  async void OfferUdp(){
@@ -965,13 +965,55 @@ class JenJen:Form {
  bool udp=File.Exists(UdpGate.Engine);
  Rectangle protocol=new Rectangle(296,395,186,45);
  bool autoPinned;
- int mode;
- bool Gaming {get{return mode!=0;}}
+ const int Full=12;
+ const string FullHint="Сначала подключите VPN, затем запустите Fortnite";
+ static int SavedMode(string[] lines){
+ int n;
+ if(lines==null||lines.Length==0||!int.TryParse(lines[0],out n)||n<0||n>=Regions.Length)return Full;
+ if(n==2&&(lines.Length<2||!ValidHost(lines[1])))return Full;
+ return n;
+ }
+ static async Task<bool> ServiceTls(string name,CancellationToken ct){
+ try{
+ if(!Link.Up())return false;
+ var dns=Dns.GetHostAddressesAsync(name);
+ if(await Task.WhenAny(dns,Task.Delay(3500,ct))!=dns)return false;
+ var ip=(await dns).FirstOrDefault(a=>Relay.Public(a)&&Routed(a));
+ if(ip==null||ct.IsCancellationRequested||!Link.Up())return false;
+ using(var socket=new TcpClient(AddressFamily.InterNetwork)){
+ var connect=socket.ConnectAsync(ip,443);
+ if(await Task.WhenAny(connect,Task.Delay(3500,ct))!=connect)return false;
+ await connect;
+ using(var tls=new System.Net.Security.SslStream(socket.GetStream(),false)){
+ var auth=tls.AuthenticateAsClientAsync(name,null,System.Security.Authentication.SslProtocols.Tls12,false);
+ if(await Task.WhenAny(auth,Task.Delay(4000,ct))!=auth)return false;
+ await auth;
+ return Link.Up()&&Routed(ip)&&tls.IsAuthenticated;
+ }
+ }
+ }catch{return false;}
+ }
+ async Task<bool> CheckApps(CancellationToken ct){
+ if(mode!=Full)return true;
+ ShowState("Проверяем VPN","Epic Games и Discord · До запуска игры");
+ for(int n=0;n<2;n++){
+ var checks=await Task.WhenAll(ServiceTls("www.epicgames.com",ct),ServiceTls("discord.com",ct));
+ ct.ThrowIfCancellationRequested();
+ if(checks.All(x=>x))return true;
+ if(!Link.Up())break;
+ }
+ return false;
+ }
+
+
+ int mode=Full;
+ bool Gaming {get{return mode!=0&&mode!=Full;}}
  string custom="",loss="—";
  Rectangle modeButton=new Rectangle(60,279,400,28);
- string ModeName {get{return mode==0?"Обычный VPN":mode!=2?"Fortnite  ·  "+Regions[mode]:"Игра  ·  "+custom;}}
+ string ModeName {get{return mode==Full?Regions[Full]:mode==0?"Обычный VPN":mode!=2?"Fortnite  ·  "+Regions[mode]:"Игра  ·  "+custom;}}
  void PickMode(){
  var menu=new ContextMenuStrip{BackColor=Hex("30283F"),ForeColor=Color.White,ShowImageMargin=false};
+ menu.Items.Add(Regions[Full],null,delegate{SetMode(Full);});
  menu.Items.Add("Обычный VPN",null,delegate{SetMode(0);});
  menu.Items.Add("Fortnite  ·  Игра + VPN",null,delegate{SetMode(Split);});
  menu.Items.Add("Fortnite  ·  Авто · напрямую или VPN",null,delegate{SetMode(Smart);});
@@ -1002,7 +1044,7 @@ class JenJen:Form {
  if(run!=null)return;
  mode=m;if(mode==Split)udp=File.Exists(UdpGate.Engine);
  try{Directory.CreateDirectory(dir);File.WriteAllLines(Path.Combine(dir,"mode.txt"),new[]{mode.ToString(),custom});}catch{}
- ShowState("Готово к подключению",mode==Split?SplitHint:mode==Smart?"Проверим регионы. Если нужно, подключим VPN.":Gaming?"IP будет меняться. Дождитесь окончания подбора.":"Выберем сервер с учётом скорости и стабильности");
+ ShowState("Готово к подключению",mode==Full?FullHint:mode==Split?SplitHint:mode==Smart?"Проверим регионы. Если нужно, подключим VPN.":Gaming?"IP будет меняться. Дождитесь окончания подбора.":"Выберем сервер с учётом скорости и стабильности");
  }
  static bool GameOpen(){
  try{
@@ -1482,6 +1524,7 @@ class JenJen:Form {
  if(cursor>=ready.Count)break;
  var r=ready[cursor];
  ct.ThrowIfCancellationRequested();
+ if(mode==Full&&GameOpen())throw new Exception("Закройте игру до подключения VPN.");
  ++tried;if(tried>8)break;
  location=r.Country+" · "+r.provider;lag=udp?"—":Math.Round(r.ms)+" мс";spread=udp||r.old&&r.jitter==0?"—":Math.Round(r.jitter)+" мс";
  ShowState("Подключаемся",r.Addr+(scanning?"   ·   Поиск резерва":"   ·   В резерве: "+(ready.Count-cursor-1)));
@@ -1490,7 +1533,7 @@ class JenJen:Form {
  ct.ThrowIfCancellationRequested();if(code==-2)throw new Exception("Windows не удалось настроить SSTP. Проверьте службу VPN.");
  if(code==0){
  for(int poll=0;poll<25&&!Link.Up();poll++)await Task.Delay(80,ct);
- if(await Healthy(ct)||await Healthy(ct)||await Healthy(ct)){
+ if((await Healthy(ct)||await Healthy(ct)||await Healthy(ct))&&await CheckApps(ct)){
  if(udp){
  answered++;
  var timer=Stopwatch.StartNew();
@@ -1499,6 +1542,7 @@ class JenJen:Form {
  }
  ct.ThrowIfCancellationRequested();established=true;manual=false;book.Note(r,true,0,(int)setup.ElapsedMilliseconds);var online=Stopwatch.StartNew();if(recovering){swaps++;recovering=false;} errors=0;tried=0;
  ShowState("Подключено",r.host,true);
+ if(mode==Full){pending="При подключении · Epic Games и Discord доступны";Invalidate();}
   try{await MonitorLink(r,ready,cursor,ct);}
  finally{pending="";book.stats[r.Addr].seconds+=Math.Min(7200,(int)online.Elapsed.TotalSeconds);book.Write();}
  ct.ThrowIfCancellationRequested();
@@ -1513,6 +1557,7 @@ class JenJen:Form {
  }
  }
  ct.ThrowIfCancellationRequested();if(!established && code!=633 && code!=756 && code!=720)book.Note(r,false,0,0);
+ if(mode==Full&&GameOpen())await StopForSearch(ct);
  cooldown[r.host]=DateTime.UtcNow.AddMinutes(manual?1:4);
  ShowState("Ищем замену",planned?"Переходим на более быстрый сервер":manual?"Переходим на следующий сервер":code==0?"Нет стабильной связи":"Windows: "+code+"  ·  Пробуем следующий сервер");
  manual=false;planned=false;await Link.Stop();for(int poll=0;poll<15&&Link.Up();poll++)await Task.Delay(80,ct);
@@ -1526,11 +1571,12 @@ class JenJen:Form {
  }}
  async void Toggle(){if(installing)return;
  if(run!=null){run.Cancel();cleaning=true;Invalidate();return;}
+ if(mode==Full&&GameOpen()){ShowState("Игра уже открыта","Закройте игру и подключите VPN до запуска.");return;}
  if(mode==Split&&!File.Exists(UdpGate.Engine)){OfferUdp();return;}
  if(mode==Split)udp=true;
  if(Link.AnyUp()){MessageBox.Show("Отключите оставшееся соединение JenJen-Auto в Windows.");return;}
  run=new CancellationTokenSource();next=DateTime.MinValue;upgradeUsed=false;planned=false;manual=false;swaps=0;cooldown.Clear();attempted=false;
- string result=Gaming?"Запускайте подбор до входа в игру.":"Выберем сервер с учётом скорости и стабильности";
+ string result=mode==Full?FullHint:Gaming?"Запускайте подбор до входа в игру.":"Выберем сервер с учётом скорости и стабильности";
  pending="";loss="—";answered=0;try{if(mode==Split)await SplitWork(run.Token);else if(Gaming)await GameWork(run.Token);else await Work(run.Token);}
  catch(OperationCanceledException){if(!run.IsCancellationRequested)result="Время ожидания истекло. Повторите позже.";}
  catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.ToString());result=ex.Message;}

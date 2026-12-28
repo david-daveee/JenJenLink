@@ -15,6 +15,12 @@ class RoutingTests {
  static object Grade(params long[] values){return Call("Grade",values.ToList(),8);}
  static double Score(object result){return (double)result.GetType().GetField("score").GetValue(result);}
  static void Main(){
+ Assert((int)Call("SavedMode",(object)new string[0])==12,"new setup defaults to VPN");
+ Assert((int)Call("SavedMode",(object)new[]{"12"})==12,"mandatory VPN persists");
+ Assert((int)Call("SavedMode",(object)new[]{"0"})==0,"ordinary VPN retained");
+ Assert((int)Call("SavedMode",(object)new[]{"11"})==11,"previous split preference retained");
+ Assert((int)Call("SavedMode",(object)new[]{"2"})==12,"invalid profile uses VPN");
+
  Assert((double)Call("ProbeDelay",new double[]{23.0},0)==23&&(double)Call("ProbeDelay",new double[]{23.0},-1)==155,"use live delay and keep unmeasured candidates");
  var sample=@"{""locations"":{""Paris"":{""country_code"":""FR""}},""gateways"":[{""location"":""Paris"",""ip_address"":""8.8.8.8"",""host"":""vpn02-par.riseup.net"",""capabilities"":{""transport"":[{""type"":""openvpn"",""ports"":[""53"",""80"",""1194""],""protocols"":[""udp""]}]}}]}";
  Assert(JenJen.RiseEntries(sample).Single().cc=="FR","LEAP UDP profiles");

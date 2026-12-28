@@ -1,10 +1,16 @@
-# Jen Jen Link · 0.9.0 beta
+# Jen Jen Link · 0.10.0 beta
 
-[**Скачать установщик Windows x64**](https://github.com/david-daveee/JenJenLink/releases/download/v0.9.0/JenJenLink-Setup.exe) · [Портативная версия](https://github.com/david-daveee/JenJenLink/releases/download/v0.9.0/JenJenLink.exe) · [Все файлы](https://github.com/david-daveee/JenJenLink/releases/tag/v0.9.0)
+[**Скачать установщик Windows x64**](https://github.com/david-daveee/JenJenLink/releases/download/v0.10.0/JenJenLink-Setup.exe) · [Портативная версия](https://github.com/david-daveee/JenJenLink/releases/download/v0.10.0/JenJenLink.exe) · [Все файлы](https://github.com/david-daveee/JenJenLink/releases/tag/v0.10.0)
 
 Jen Jen Link подбирает VPN-маршруты для компьютера с Windows 10 или 11 x64. Интерфейс на русском языке. Это независимый проект, не связанный с Riseup, VPN Gate, VPNBook, Proton, OpenVPN или Epic Games. Приложение и установщик без цифровой подписи.
 
 ![Окно Jen Jen Link](preview.png)
+
+## Всегда через VPN
+
+Новый пользователь получает этот режим по умолчанию. При обновлении сохраняется ранее выбранный режим. Выберите «Всегда через VPN» один раз, если раньше пользовались другим режимом. Перед запуском Fortnite нажмите «Подключиться» и дождитесь подключения. Сначала программа выбирает VPN, затем проверяет интернет и защищённые подключения к www.epicgames.com и discord.com через туннель. При неудаче пробует другой узел. Прямой доступ к Epic и ответы на ping не требуются. Проверка сайтов не подтверждает работу игрового сервера и голосового чата.
+
+После подключения общий VPN используется для игры, Discord и браузера. Программа не выбирает прямой маршрут для игры. В самой Fortnite можно установить регион «Автоматически». Во время игры смена VPN приостановлена. При обрыве возможен прямой трафик. Режим не блокирует интернет без VPN, не включает VPN при загрузке Windows и не гарантирует туннелирование IPv6 и DNS.
 
 ## Fortnite · Игра + VPN
 
