@@ -1,6 +1,6 @@
-# Jen Jen Link · 0.12.0 beta
+# Jen Jen Link · 0.13.0 beta
 
-[**Скачать установщик Windows x64**](https://github.com/david-daveee/JenJenLink/releases/download/v0.12.0/JenJenLink-Setup.exe) · [Портативная версия](https://github.com/david-daveee/JenJenLink/releases/download/v0.12.0/JenJenLink.exe) · [Все файлы](https://github.com/david-daveee/JenJenLink/releases/tag/v0.12.0)
+[**Скачать установщик Windows x64**](https://github.com/david-daveee/JenJenLink/releases/download/v0.13.0/JenJenLink-Setup.exe) · [Портативная версия](https://github.com/david-daveee/JenJenLink/releases/download/v0.13.0/JenJenLink.exe) · [Все файлы](https://github.com/david-daveee/JenJenLink/releases/tag/v0.13.0)
 
 Jen Jen Link подбирает VPN-маршруты для компьютера с Windows 10 или 11 x64. Интерфейс на русском языке. Это независимый проект, не связанный с Riseup, VPN Gate, VPNBook, Proton, OpenVPN или Epic Games. Приложение и установщик без цифровой подписи.
 
@@ -88,3 +88,6 @@ winget install --id OpenVPNTechnologies.OpenVPN --exact --source winget
 
 ### Быстрый запуск 0.12.0
 В режиме «Всегда через VPN» ранее успешный профиль OpenVPN может стартовать сразу после проверки по каталогу или свежему локальному кэшу. Остальные источники загружаются параллельно. При наличии резерва или продолжающемся поиске ожидание сетевого адаптера ограничено примерно 15 секундами. Проверки доступа в интернет, к Epic и Discord выполняются параллельно. Отклик в этом режиме показывает время проверки HTTPS, а не задержку в матче.
+
+### Twitch · 2K
+Выберите режим и нажмите «Подключиться». Программа проверяет сайт Twitch и статический ресурс Twitch, затем загружает до 6 МБ с тестового сервера Cloudflare через VPN. До шести замеров скорости за поиск. Требуется средняя скорость от 15 Мбит/с и от 10 Мбит/с на каждом из трёх отрезков. Цифры в окне относятся к моменту подключения. Для OpenVPN приоритет получают лучшие по скорости и стабильности успешные маршруты за три дня. Поиск заканчивается на первом прошедшем проверку сервере. Доступность 1440p зависит от трансляции, устройства и сети доставки видео. Тест не проверяет конкретный эфир и не меняет настройки плеера.

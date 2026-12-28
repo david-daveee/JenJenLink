@@ -15,6 +15,11 @@ class RoutingTests {
  static object Grade(params long[] values){return Call("Grade",values.ToList(),8);}
  static double Score(object result){return (double)result.GetType().GetField("score").GetValue(result);}
  static void Main(){
+ Assert((int)Call("SavedMode",(object)new[]{"13"})==13,"Twitch mode persists");
+ Assert((int)Call("VideoScore",15d,10d)>0,"accept sustained video");
+ Assert((int)Call("VideoScore",14.9d,12d)==0,"reject low throughput");
+ Assert((int)Call("VideoScore",50d,8d)==0,"reject video stalls");
+ Assert((int)Call("VideoScore",30d,25d)>(int)Call("VideoScore",35d,15d),"prefer steady route");
  var relay=new Relay{provider="VPNBook",host="de20.vpnbook.com",port=25000,udpIp="8.8.8.8",tcpPort=443,profile="proto udp4\nremote 8.8.8.8 25000\nremote 8.8.8.8 53\nremote-cert-tls server\n"};
  var fallback=relay.TcpCopy();
  Assert(fallback.profile=="proto tcp4-client\nremote 8.8.8.8 443\nremote-cert-tls server\n"&&relay.profile.Contains("udp4")&&fallback.Addr!=relay.Addr,"TCP copy preserves TLS and separates history");
