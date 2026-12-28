@@ -8,10 +8,10 @@ UninstallIcon "Sakura.ico"
 SetCompressor /SOLID lzma
 SilentInstall silent
 SilentUnInstall silent
-VIProductVersion "0.3.0.0"
+VIProductVersion "0.3.1.0"
 VIAddVersionKey "ProductName" "Sakura Link"
 VIAddVersionKey "FileDescription" "Sakura Link Setup"
-VIAddVersionKey "FileVersion" "0.3.0"
+VIAddVersionKey "FileVersion" "0.3.1"
 VIAddVersionKey "LegalCopyright" "Sakura Link"
 !ifdef CHECK_ONLY
  OutFile "CheckInstall.exe"
@@ -47,7 +47,7 @@ Section
  CreateShortcut "${DESK}" "$INSTDIR\SakuraLink.exe" "" "$INSTDIR\SakuraLink.exe" 0
  CreateShortcut "${MENU}" "$INSTDIR\SakuraLink.exe" "" "$INSTDIR\SakuraLink.exe" 0
  WriteRegStr HKCU "${REGKEY}" "DisplayName" "Sakura Link"
- WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "0.3.0"
+ WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "0.3.1"
  WriteRegStr HKCU "${REGKEY}" "DisplayIcon" "$INSTDIR\SakuraLink.exe,0"
  WriteRegStr HKCU "${REGKEY}" "InstallLocation" "$INSTDIR"
  WriteRegStr HKCU "${REGKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -85,3 +85,4 @@ Section "Uninstall"
  MessageBox MB_OK "Закройте Sakura Link и повторите удаление."
  finish:
 SectionEnd
+
