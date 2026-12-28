@@ -15,6 +15,18 @@ class RoutingTests {
  static object Grade(params long[] values){return Call("Grade",values.ToList(),8);}
  static double Score(object result){return (double)result.GetType().GetField("score").GetValue(result);}
  static void Main(){
+ var relay=new Relay{provider="VPNBook",host="de20.vpnbook.com",port=25000,udpIp="8.8.8.8",tcpPort=443,profile="proto udp4\nremote 8.8.8.8 25000\nremote 8.8.8.8 53\nremote-cert-tls server\n"};
+ var fallback=relay.TcpCopy();
+ Assert(fallback.profile=="proto tcp4-client\nremote 8.8.8.8 443\nremote-cert-tls server\n"&&relay.profile.Contains("udp4")&&fallback.Addr!=relay.Addr,"TCP copy preserves TLS and separates history");
+ var up=new List<Relay>{relay,new Relay{host="next"}};
+ var down=new List<Relay>{fallback};
+ var order=(List<Relay>)Call("Alternate",up,down,new List<string>());
+ Assert(order[0]==relay&&order[1]==fallback&&order.Count==3,"UDP then TCP");
+ var hot=(List<Relay>)Call("Alternate",up,down,new List<string>{"expired",fallback.Addr});
+ Assert(hot[0]==fallback&&hot[1]==relay&&hot.Count==3,"only current successful TCP profile preferred");
+ var only=(List<Relay>)Call("Alternate",up,new List<Relay>(),new List<string>{"expired"});
+ Assert(only.SequenceEqual(up),"stale history ignored with no TCP");
+
  Assert((int)Call("SavedMode",(object)new string[0])==12,"new setup defaults to VPN");
  Assert((int)Call("SavedMode",(object)new[]{"12"})==12,"mandatory VPN persists");
  Assert((int)Call("SavedMode",(object)new[]{"0"})==0,"ordinary VPN retained");
