@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -25,6 +25,15 @@ class RoutingTests {
  Assert((bool)Call("ValidHost","ping-gb.ds.on.epicgames.com"),"public target");
  foreach(string h in new[]{"127.0.0.1","10.2.0.1","::1","http://example.com","a.b:80"})
  Assert(!(bool)Call("ValidHost",h),"refuse "+h);
+ var plain=Grade(61,61,61,61,61,61,61,61);
+ Assert(!(bool)Call("Playable",Grade(290,290,290,290,290,290),plain),"reject 290 ms with 25% loss");
+ Assert(!(bool)Call("Playable",Grade(290,290,290,290,290,290,290,290),null),"reject excessive ping without baseline");
+ Assert(!(bool)Call("Playable",null,plain),"reject no response");
+ Assert(!(bool)Call("Playable",loss,plain)&&!(bool)Call("Playable",jitter,plain),"reject loss and high jitter");
+ Assert((bool)Call("Playable",stable,plain),"accept healthy result");
+ Assert(!(bool)Call("Playable",Grade(102,102,102,102,102,102,102,102),plain),"reject excessive penalty over direct");
+ var far=Grade(158,158,158,158,158,158,158,158);
+ Assert((bool)Call("Playable",far,far),"allow stable distant region");
  var data=File.ReadAllText("regions.txt");
  Assert(Call("ParseRegions",data)!=null,"bundled region data");
  Assert(Call("ParseRegions",data.Replace("de","example.com"))==null,"reject foreign domains");

@@ -18,7 +18,7 @@ using System.Globalization;
 
 [assembly: System.Reflection.AssemblyTitle("Jen Jen Link")]
 [assembly: System.Reflection.AssemblyProduct("Jen Jen Link")]
-[assembly: System.Reflection.AssemblyVersion("0.6.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.6.1.0")]
 class Quality {
  public int good,bad,seconds,ms,prior;public long when;
  public double Adjust(double raw){
@@ -303,7 +303,7 @@ class JenJen:Form {
  LocalBook book;int answered;bool manual;Rectangle swap=new Rectangle(285,309,202,54);
  public JenJen(){book=new LocalBook(dir);
  try{var saved=File.ReadAllLines(Path.Combine(dir,"mode.txt"));int selected;if(int.TryParse(saved[0],out selected)&&selected>0&&selected<Regions.Length&&selected!=2)mode=selected;else if(saved[0]=="2"&&ValidHost(saved[1])){mode=2;custom=saved[1];}
- if(Gaming)detail="До трёх VPN со сменой IP. Дождитесь окончания подбора.";}catch{}
+ if(Gaming)detail="IP будет меняться. Дождитесь окончания подбора.";}catch{}
  Text="Jen Jen Link";ClientSize=new Size(520,690);FormBorderStyle=FormBorderStyle.None;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
  BackColor=Color.FromArgb(23,19,36);DoubleBuffered=true;
   using(var data=typeof(JenJen).Assembly.GetManifestResourceStream("JenJen.ico"))
@@ -444,7 +444,7 @@ class JenJen:Form {
  static async Task<string> Fetch(string url,int seconds,CancellationToken ct){
  using(var h=new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate})
  using(var client=new HttpClient(h){Timeout=TimeSpan.FromSeconds(seconds),MaxResponseContentBufferSize=url.StartsWith("https://raw.githubusercontent.com/")?16000000:5000000}){
- client.DefaultRequestHeaders.UserAgent.ParseAdd("JenJenLink/0.6.0");
+ client.DefaultRequestHeaders.UserAgent.ParseAdd("JenJenLink/0.6.1");
  using(var result=await client.GetAsync(url,ct)){result.EnsureSuccessStatusCode();return await result.Content.ReadAsStringAsync();}
  }}
 
@@ -828,7 +828,7 @@ class JenJen:Form {
  if(run!=null)return;
  mode=m;
  try{Directory.CreateDirectory(dir);File.WriteAllLines(Path.Combine(dir,"mode.txt"),new[]{mode.ToString(),custom});}catch{}
- ShowState("Готово к подключению",Gaming?"До трёх VPN со сменой IP. Дождитесь окончания подбора.":"Выберем сервер с учётом скорости и стабильности");
+ ShowState("Готово к подключению",Gaming?"IP будет меняться. Дождитесь окончания подбора.":"Выберем сервер с учётом скорости и стабильности");
  }
  static bool GameOpen(){
  try{
@@ -971,108 +971,134 @@ class JenJen:Form {
  static string Advice(RouteResult plain,RouteResult point){
  if(point==null)return "Нет стабильного ответа · Качество не подтверждено";
  if(plain!=null&&plain.score+15<point.score&&plain.missing<=point.missing)return "Напрямую лучше · VPN остаётся включён";
- if(point.missing>3||point.jitter>70)return "Нестабильная связь · Возможны задержки";
+ if(point.missing>0||point.jitter>40)return "Нестабильная связь · Возможны задержки";
  if(point.ping>160)return "Высокий пинг · Проверьте регион до матча";
  return "Маршрут закреплён · Смена VPN отключена";
  }
+ static bool Playable(RouteResult point,RouteResult direct){
+ if(point==null||point.missing!=0||point.jitter>40)return false;
+ double limit=150;
+ if(direct!=null&&direct.missing<=5)
+ limit=Math.Min(180,Math.Max(90,direct.ping+40));
+ return point.ping<=limit;
+ }
+ async Task StopForSearch(CancellationToken ct){
+ ct.ThrowIfCancellationRequested();
+ if(GameOpen()){
+ if(Link.Up()){
+ ShowState("Подбор остановлен","Игра открыта · Маршрут не подтверждён",true);
+ pending="Смена заблокирована до выхода из игры";
+ while(Link.Up()&&GameOpen())await Task.Delay(750,ct);
+ }
+ throw new Exception("Игра запущена. Подбор остановлен.");
+ }
+ await Link.Stop();
+ ct.ThrowIfCancellationRequested();
+ if(Link.Up())throw new Exception("Windows не завершила подключение.");
+ }
+ async Task<bool> StartCandidate(Relay r,string progress,CancellationToken ct){
+ ct.ThrowIfCancellationRequested();
+ if(GameOpen())throw new Exception("Закройте игру перед сравнением VPN.");
+ ShowState("Проверка VPN",progress+"  ·  "+r.Country+"  ·  Не запускайте игру");
+ attempted=true;
+ var timer=Stopwatch.StartNew();
+ bool ok=await ConnectGame(r,ct);
+ ct.ThrowIfCancellationRequested();
+ if(udp&&!GameOpen())book.Note(r,ok,0,ok?(int)timer.ElapsedMilliseconds:0);
+ if(!ok)await StopForSearch(ct);
+ return ok;
+ }
  async Task GameWork(CancellationToken ct){
  if(GameOpen())throw new Exception("Закройте игру перед сравнением VPN.");
- var cached=udp?new List<Relay>():Cached();
  chart.Clear();ReadHistory();
  var targetsTask=Targets(ct);
- ShowState("Подбор для игры","Проверяем кандидатов до запуска игры");
- if(udp)await UdpList(ct);else await UpdateList(ct);
  var targets=await targetsTask;
- var baseline=Task.WhenAll(targets.Select(x=>Measure(x,ct,true)));
- var group=Combine(cached.Where(x=>relays.Any(y=>y.Addr==x.Addr)).ToList(),relays.OrderByDescending(x=>Near(x)).ThenBy(x=>x.extra).ThenByDescending(x=>x.speed)).Take(24).ToArray();
+ Relay current=null;
+ RouteResult selected=null;
+ RouteResult[] before=null;
+ int round=0;
+ while(selected==null){
+ ct.ThrowIfCancellationRequested();
+ if(GameOpen())throw new Exception("Закройте игру перед сравнением VPN.");
+ round++;answered=0;
+ var cached=udp?new List<Relay>():Cached();
+ ShowState("Подбор для игры","Проверяем каталог и исходный маршрут");
+ if(udp)await UdpList(ct);else await UpdateList(ct);
+ var group=Combine(cached.Where(x=>relays.Any(y=>y.Addr==x.Addr)).ToList(),relays.OrderByDescending(x=>Near(x)).ThenBy(x=>x.extra).ThenByDescending(x=>x.speed)).ToArray();
+ before=await Task.WhenAll(targets.Select(x=>Measure(x,ct,true)));
+ ct.ThrowIfCancellationRequested();
  var choices=new List<Relay>();
- if(udp)choices.AddRange(group);else for(int i=0;i<group.Length;i+=12){
- var batch=group.Skip(i).Take(12).ToArray();
+ int checkedCount=0;
+ for(int offset=0;offset<group.Length&&selected==null;offset+=12){
+ ct.ThrowIfCancellationRequested();
+ if(GameOpen())throw new Exception("Закройте игру перед сравнением VPN.");
+ var batch=group.Skip(offset).Take(12).ToArray();
+ choices.Clear();
+ if(udp)choices.AddRange(batch);else{
  var ok=await Task.WhenAll(batch.Select(r=>Quick(r,ct)));
  ct.ThrowIfCancellationRequested();
  choices.AddRange(batch.Where((r,k)=>ok[k]));
- answered=choices.Count;
- if(choices.Count>=3)break;
+ answered+=choices.Count;
  }
- var shortlist=choices.OrderBy(r=>book.Rate(r)-(Near(r)?40:0)+(udp?0:RegionalBias(r))).GroupBy(r=>r.host).Select(g=>g.First()).Take(3).ToList();
+ var ordered=choices.OrderBy(r=>book.Rate(r)-(Near(r)?40:0)+(udp?0:RegionalBias(r))).ToList();
+ for(int start=0;start<ordered.Count&&selected==null;start+=3){
  var results=new List<RouteResult>();
- var before=await baseline;
- ct.ThrowIfCancellationRequested();
- Relay current=null;
- for(int i=0;i<shortlist.Count;i++){
- ct.ThrowIfCancellationRequested();
- if(GameOpen())break;
- if(current!=null){
- await Link.Stop();ct.ThrowIfCancellationRequested();
- if(Link.Up())break;
- current=null;
- }
- if(GameOpen())break;
- var r=shortlist[i];
- ShowState("Сравниваем VPN",(i+1)+" из "+shortlist.Count+"  ·  "+r.Country+"  ·  Не запускайте игру");
- attempted=true;
- var setupWatch=Stopwatch.StartNew();
- if(!await ConnectGame(r,ct)){
- if(udp&&!ct.IsCancellationRequested&&!GameOpen())book.Note(r,false,0,0);
- if(GameOpen()&&Link.Up()){current=r;break;}
- await Link.Stop();ct.ThrowIfCancellationRequested();
- if(Link.Up())throw new Exception("Windows не завершила подключение.");
- continue;
- }
+ foreach(var r in ordered.Skip(start).Take(3)){
+ if(current!=null){await StopForSearch(ct);current=null;}
+ checkedCount++;
+ if(!await StartCandidate(r,"Попытка "+checkedCount,ct))continue;
  current=r;
- if(udp)book.Note(r,true,0,(int)setupWatch.ElapsedMilliseconds);
  var tests=await Task.WhenAll(targets.Select(x=>Measure(x,ct)));
  ct.ThrowIfCancellationRequested();
- var best=tests.Where(x=>x!=null).OrderBy(x=>x.score).FirstOrDefault();
- if(best!=null&&Link.Up()){best.relay=r;results.Add(best);Remember(r,best);}
- if(GameOpen())break;
- }
- var winner=results.OrderBy(x=>x.score).FirstOrDefault();
- if(current!=null&&winner!=null&&results.Any(x=>x.relay==current&&x.score<=winner.score+8))winner=results.Find(x=>x.relay==current);
- if(winner!=null&&winner.relay!=current&&!GameOpen()){
- if(current!=null){await Link.Stop();ct.ThrowIfCancellationRequested();}
- if(!Link.Up()){
- current=null;
- foreach(var option in results.OrderBy(x=>x.score).ToArray()){
- ct.ThrowIfCancellationRequested();
- if(GameOpen())break;
- ShowState("Выбираем маршрут",option.relay.Country+"  ·  Проверяем подключение");
- if(await ConnectGame(option.relay,ct)){
- current=option.relay;
- var final=await Task.WhenAll(targets.Select(x=>Measure(x,ct)));
- var measured=final.Where(x=>x!=null).OrderBy(x=>x.score).FirstOrDefault();
- if(measured!=null){
- measured.relay=current;
- Remember(current,measured);
- var alternative=results.Where(x=>x.relay!=current&&x.missing<5&&x.score+35<measured.score).OrderBy(x=>x.score).FirstOrDefault();
- if(alternative!=null&&!GameOpen()&&(measured.missing>8||measured.ping>200)){
- ShowState("Повторная проверка","Качество снизилось. Проверяем резерв");
- await Link.Stop();ct.ThrowIfCancellationRequested();
- if(!GameOpen()&&await ConnectGame(alternative.relay,ct)){
- current=alternative.relay;
- var retry=await Task.WhenAll(targets.Select(x=>Measure(x,ct)));
- measured=retry.Where(x=>x!=null).OrderBy(x=>x.score).FirstOrDefault();
- if(measured!=null)Remember(current,measured);
+ var best=tests.Where((x,k)=>Playable(x,before[k])).OrderBy(x=>x.score).FirstOrDefault();
+ var observed=best??tests.Where(x=>x!=null).OrderBy(x=>x.score).FirstOrDefault();
+ if(observed!=null)Remember(r,observed);
+ if(best!=null&&Link.Up()){
+ best.relay=r;results.Add(best);
+ if(best.ping<=70&&best.jitter<=15)break;
  }else{
- if(GameOpen()&&Link.Up()){current=alternative.relay;break;}
- await Link.Stop();current=null;continue;
+ pending=observed==null?"Нет ответа от игры":("Отклонён · "+observed.ping+" мс · Потери "+observed.missing.ToString("0.#")+"% · Разброс "+observed.jitter+" мс");
+ Invalidate();
+ await StopForSearch(ct);current=null;
+ }
+ if(GameOpen())await StopForSearch(ct);
+ }
+ foreach(var option in results.OrderBy(x=>x.score)){
+ if(current!=option.relay){
+ if(current!=null){await StopForSearch(ct);current=null;}
+ if(!await StartCandidate(option.relay,"Перепроверка",ct))continue;
+ current=option.relay;
+ }
+ int index=Array.FindIndex(targets,x=>mode==2||x.StartsWith("ping-"+option.region.ToLowerInvariant()+"."));
+ if(index<0)throw new Exception("Неизвестная игровая площадка.");
+ ShowState("Контрольный замер",current.Country+"  ·  "+option.region+"  ·  Не запускайте игру");
+ var final=await Measure(targets[index],ct);
+ ct.ThrowIfCancellationRequested();
+ if(final!=null)Remember(current,final);
+ if(Playable(final,before[index])&&Link.Up()){
+ selected=final;selected.relay=current;break;
+ }
+ pending="Контрольный замер не прошёл · Поиск продолжается";
+ await StopForSearch(ct);current=null;
+ }
+ if(selected==null&&current!=null){await StopForSearch(ct);current=null;}
  }
  }
- if(measured!=null){
- measured.relay=current;
- results.RemoveAll(x=>x.relay==current);results.Add(measured);
- }else results.RemoveAll(x=>x.relay==current);
+ if(selected==null){
+ int pause=Math.Min(300,60*Math.Min(5,round));
+ pending="Проверено VPN: "+checkedCount+"  ·  Можно отменить поиск";
+ for(int left=pause;left>0;left--){
+ ct.ThrowIfCancellationRequested();
+ if(GameOpen())throw new Exception("Игра запущена. Подбор остановлен.");
+ ShowState("Нет подходящих VPN","VPN отключён · Повтор через "+left+" с");
+ await Task.Delay(1000,ct);
  }
- else results.Remove(option);
- break;}
- if(GameOpen()&&Link.Up()){current=option.relay;break;}
- await Link.Stop();ct.ThrowIfCancellationRequested();if(Link.Up())break;
- }
+ pending="";
  }
  }
  ct.ThrowIfCancellationRequested();
- if(current==null||!Link.Up())throw new Exception("Нет готового VPN. Повторите подбор до игры.");
- var selected=results.Find(x=>x.relay==current);
+ if(current==null||!Link.Up())throw new Exception("VPN оборвался. Повторите подбор до игры.");
+
  location=current.Country;
  var target=targets.FirstOrDefault(x=>selected!=null&&x.StartsWith("ping-"+selected.region.ToLowerInvariant()+"."))??targets[0];
  var plain=before.FirstOrDefault(x=>x!=null&&(mode==2||target.StartsWith("ping-"+x.region.ToLowerInvariant()+".")));
