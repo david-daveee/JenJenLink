@@ -26,6 +26,13 @@ class RoutingTests {
  bool rejected=false;
  try{UdpGate.Proton("proto udp\nremote 8.8.8.8 443\nup script","nl-free.ovpn","test","test");}catch(FormatException){rejected=true;}
  Assert(rejected,"require trusted proton profile");
+ var direct50=Call("Grade",Enumerable.Repeat(62L,50).ToList(),50);
+ Assert((bool)Call("GoodDirect",direct50),"50 clean responses qualify");
+ Assert(!(bool)Call("GoodDirect",Call("Grade",Enumerable.Repeat(62L,49).ToList(),50)),"even one missed reply fails");
+ Assert(!(bool)Call("GoodDirect",Call("Grade",Enumerable.Repeat(91L,50).ToList(),50)),"slow direct route");
+ Assert(!(bool)Call("GoodDirect",Call("Grade",Enumerable.Repeat(62L,49).Concat(new long[]{90}).ToList(),50)),"unstable direct route");
+ Assert(!(bool)Call("Improves",Grade(65,65,65,65,65,65,65,65),direct50),"avoid slower VPN");
+ Assert((bool)Call("Improves",Grade(54,54,54,54,54,54,54,54),direct50),"faster VPN");
  var stable=Grade(48,49,48,47,48,49,48,48);
  var jitter=Grade(34,35,34,36,34,35,123,35);
  var loss=Grade(26,25,23,26,24,27,25);
