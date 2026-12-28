@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -16,6 +16,9 @@ using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using System.Globalization;
 
+[assembly: System.Reflection.AssemblyTitle("Jen Jen Link")]
+[assembly: System.Reflection.AssemblyProduct("Jen Jen Link")]
+[assembly: System.Reflection.AssemblyVersion("0.4.0.0")]
 class Quality {
  public int good,bad,seconds,ms,prior;public long when;
  public double Adjust(double raw){
@@ -60,10 +63,10 @@ class LocalBook {
  foreach(var r in fresh)map[r.host]=string.Join("|",r.host,r.port,r.cc,current?time.Ticks:0);
  try{
  string f=Path.Combine(dir,"catalog.txt");
- if(File.Exists(f))foreach(var row in File.ReadLines(f).Take(400)){
+ if(File.Exists(f))foreach(var row in File.ReadLines(f).Take(500)){
  var a=row.Split('|');int port;long ticks;
  if(a.Length!=4||!Regex.IsMatch(a[0],@"\A[a-z0-9-]{1,63}\.opengw\.net\z")||!Regex.IsMatch(a[2],"^[A-Z]{2}$")||!int.TryParse(a[1],out port)||port<1||port>65535||!long.TryParse(a[3],out ticks)||ticks<time.AddHours(-24).Ticks||ticks>time.Ticks||denied.Contains(a[0])||map.ContainsKey(a[0]))continue;
- if(fresh.Count>=180)break;
+ if(fresh.Count>=500)break;
  fresh.Add(new Relay{host=a[0],port=port,cc=a[2],old=true,speed=10});map[a[0]]=row;
  }
  if(current){Directory.CreateDirectory(dir);File.WriteAllLines(f,map.Values);}
@@ -72,7 +75,7 @@ class LocalBook {
  }
 }
 
-class Relay { public bool old,validated,quickStart;
+class Relay { public bool extra; public bool old,validated,quickStart;
  public string host,cc; public int port,load; public double speed,ms,jitter,rank;
  public string Addr {get{return host+(port==443?"":":"+port);}}
  public string Country {get{try{return new RegionInfo(cc).DisplayName;}catch{return cc;}}}
@@ -87,7 +90,7 @@ class Relay { public bool old,validated,quickStart;
  if(r.port<1||r.port>65535||r.cc.Length!=2||all.Any(x=>x.host==r.host))continue;
  int.TryParse(Find(row,@"(\d+) sessions"),out r.load);
  double.TryParse(Find(row,@"([\d.]+) Mbps"),NumberStyles.Float,CultureInfo.InvariantCulture,out r.speed);
- all.Add(r);if(all.Count>=300)break;
+ all.Add(r);if(all.Count>=500)break;
  }return all;
  }
  public static void RefreshCsv(List<Relay> list,string csv){
@@ -149,7 +152,7 @@ class Relay { public bool old,validated,quickStart;
 class Link {
   static readonly string session=Guid.NewGuid().ToString("N").Substring(0,8);
  static int sequence;static HashSet<string> profiles=new HashSet<string>();static string standby;
- public static readonly string Primary="Sakura-Auto-"+session;
+ public static readonly string Primary="JenJen-Auto-"+session;
  public static string Name=Primary;
  static string prepared;
  static Task<int> staging;
@@ -183,7 +186,7 @@ class Link {
  }
  public static void Prepare(Relay next,CancellationToken ct){
  prepared=next==null?null:next.Addr;
- standby="Sakura-Reserve-"+session+"-"+(++sequence);
+ standby="JenJen-Reserve-"+session+"-"+(++sequence);
  staging=next==null?null:Configure(standby,next,ct);
  }
  public static async Task<int> Dial(Relay r,CancellationToken ct){
@@ -249,7 +252,7 @@ class Stability {
  int fails;
  public bool Failed(bool healthy){if(healthy)fails=0;else fails++;return fails>=3;}
 }
-class Sakura:Form {
+class JenJen:Form {
  static readonly Color pink=Color.FromArgb(255,170,204), muted=Color.FromArgb(193,183,208), mint=Color.FromArgb(119,229,202);
  string title="Готово к подключению",detail="Выберем сервер с учётом скорости и стабильности",pool="Загрузится при подключении";
  string location="Автовыбор",lag="—",spread="—";
@@ -269,10 +272,10 @@ class Sakura:Form {
  }}
  NotifyIcon tray=new NotifyIcon();
  LocalBook book;int answered;bool manual;Rectangle swap=new Rectangle(285,309,202,54);
- public Sakura(){book=new LocalBook(dir);
- Text="Sakura Link";ClientSize=new Size(520,690);FormBorderStyle=FormBorderStyle.None;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
+ public JenJen(){book=new LocalBook(dir);
+ Text="Jen Jen Link";ClientSize=new Size(520,690);FormBorderStyle=FormBorderStyle.None;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
  BackColor=Color.FromArgb(23,19,36);DoubleBuffered=true;
-  using(var data=typeof(Sakura).Assembly.GetManifestResourceStream("Sakura.ico"))
+  using(var data=typeof(JenJen).Assembly.GetManifestResourceStream("JenJen.ico"))
  using(var artwork=new Icon(data,32,32)){Icon=(Icon)artwork.Clone();}
  tray.Icon=Icon;tray.Text=Text;
  tray.Click+=delegate{Show();WindowState=FormWindowState.Normal;Activate();tray.Visible=false;};
@@ -364,7 +367,7 @@ class Sakura:Form {
  var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
  if(scene==null){scene=new Bitmap(520,226);using(var canvas=Graphics.FromImage(scene)){canvas.Clear(BackColor);canvas.SmoothingMode=SmoothingMode.AntiAlias;Landscape(canvas);}}
  g.DrawImageUnscaled(scene,0,0);using(var fade=new LinearGradientBrush(new Point(0,181),new Point(0,214),Color.FromArgb(0,BackColor),BackColor))g.FillRectangle(fade,0,181,520,33);using(var dark=new SolidBrush(BackColor))g.FillRectangle(dark,0,214,520,12);
- g.DrawIcon(Icon,new Rectangle(23,16,30,30));Txt(g,"Sakura Link",20,Color.White,60,16,184,true);
+ g.DrawIcon(Icon,new Rectangle(23,16,30,30));Txt(g,"Jen Jen Link",20,Color.White,60,16,184,true);
  if(hover>=2&&hover<=3)Box(g,hover==2?424:468,8,40,36,18,Color.FromArgb(50,255,201,219));
  using(var pen=new Pen(Color.WhiteSmoke,1.6f)){g.DrawLine(pen,438,27,450,27);g.DrawLine(pen,483,21,493,31);g.DrawLine(pen,493,21,483,31);}
  var accent=live?mint:pink;
@@ -389,17 +392,95 @@ class Sakura:Form {
  int x=26+i*156;Txt(g,vals[i],22,Color.White,x,459,156,true,true);Txt(g,names[i],14,muted,x,495,156,false,true);}
  Txt(g,relays.Count==0?"Каталог серверов":"В каталоге: "+relays.Count+"    ·    Ответили: "+answered,16,Color.White,33,562,323,true);
  Txt(g,scanning?"Проверка…":"↻  15 мин",14,pink,377,563,110,true,true);
- Txt(g,pending.Length>0?pending:relays.Count==0?pool:"Стран: "+relays.Select(r=>r.cc).Distinct().Count()+"    ·    "+pool,14,muted,33,590,459);
+ Txt(g,pending.Length>0?pending:relays.Count==0?pool:"Стран: "+relays.Select(r=>r.cc).Distinct().Count()+"   ·   Европа: "+relays.Count(Europe)+"   ·   "+pool,14,muted,33,590,459);
  Txt(g,"Публичные серверы могут вести журналы. При обрыве",13,muted,33,631,460);
  Txt(g,"возможны прямой трафик и потеря игровой сессии.",13,muted,33,651,460);
  }
 
  static async Task<string> Fetch(string url,int seconds,CancellationToken ct){
- using(var h=new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false})
- using(var client=new HttpClient(h){Timeout=TimeSpan.FromSeconds(seconds),MaxResponseContentBufferSize=5000000}){
- client.DefaultRequestHeaders.UserAgent.ParseAdd("SakuraLink/0.3.1");
+ using(var h=new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate})
+ using(var client=new HttpClient(h){Timeout=TimeSpan.FromSeconds(seconds),MaxResponseContentBufferSize=url.StartsWith("https://raw.githubusercontent.com/")?16000000:5000000}){
+ client.DefaultRequestHeaders.UserAgent.ParseAdd("JenJenLink/0.4.0");
  using(var result=await client.GetAsync(url,ct)){result.EnsureSuccessStatusCode();return await result.Content.ReadAsStringAsync();}
  }}
+
+ // Additional addresses must match two independently published lists.
+ static bool Europe(Relay r){return (" GB FR DE NL PL FI SE ES IT CZ CH AT RO UA HR BE NO PT IE DK HU BG EE LV LT GR RS SK IS SI MD LU ").Contains(" "+r.cc+" ");}
+ Task expansion=Task.FromResult(0);
+ DateTime retryIndex;
+ HashSet<string> excluded=new HashSet<string>();
+ List<Relay> primary=new List<Relay>();
+ string IndexPath {get{return Path.Combine(dir,"regional.txt");}}
+ List<Relay> Combine(List<Relay> main,IEnumerable<Relay> more){
+ return main.Concat(more.Where(x=>!excluded.Contains(x.host))).GroupBy(r=>r.host).Select(g=>g.First()).Take(500).ToList();
+ }
+ List<Relay> Regional(){
+ var list=new List<Relay>();
+ try{
+ if(File.GetLastWriteTimeUtc(IndexPath)>DateTime.UtcNow.AddHours(-24))
+ foreach(var line in File.ReadLines(IndexPath).Take(500)){
+ var a=line.Split('|');int port;
+ if(a.Length==3&&Regex.IsMatch(a[0],@"\Avpn[0-9]{1,12}\.opengw\.net\z")&&Regex.IsMatch(a[2],@"\A[A-Z]{2}\z")&&int.TryParse(a[1],out port)&&port>0&&port<=65535)
+ list.Add(new Relay{host=a[0],port=port,cc=a[2],old=true,extra=true,speed=10});
+ }
+ }catch{}
+ return list;
+ }
+ static HashSet<string> IndexKeys(string json){
+ var keys=new HashSet<string>();
+ var now=DateTime.UtcNow;
+ foreach(string line in json.Split('\n')){
+ if(line.Length>8192||line.Length<100||line.IndexOf("academic",StringComparison.OrdinalIgnoreCase)>=0)continue;
+ string host=Relay.Find(line,"\"hostname\":\"(vpn[0-9]{1,12})\"");
+ DateTime seen;
+ if(host==""||!DateTime.TryParse(Relay.Find(line,"\"last_seen_at\":\"([^\"]+)\""),CultureInfo.InvariantCulture,DateTimeStyles.AdjustToUniversal,out seen)||seen<now.AddDays(-7)||seen>now.AddMinutes(10))continue;
+ string cc=Relay.Find(line,"\"country_code\":\"([A-Z]{2})\"");
+ foreach(Match port in Regex.Matches(Relay.Find(line,"\"probe_targets\":\\[([^\\]]*)\\]"),"\"port\":([0-9]{1,5})\\b"))
+ keys.Add(host+".opengw.net|"+port.Groups[1].Value+"|"+cc);
+ }
+ return keys;
+ }
+ static void AddPage(string page,string cc,HashSet<string> keys,Dictionary<string,Relay> entries){
+ foreach(string row in Regex.Split(page,@"(?i)<tr\b[^>]*>")){
+ if(row.Length>32000||Regex.IsMatch(row,"academic|research only",RegexOptions.IgnoreCase))continue;
+ var m=Regex.Match(row,@"data-protocol=""sstp""\s+data-supported=""1""\s+data-host=""(vpn[0-9]{1,12}\.opengw\.net)""\s+data-tcp=""([0-9]{1,5})""\s+data-username=""vpn""\s+data-password=""vpn""");
+ if(!m.Success)continue;
+ string h=m.Groups[1].Value;int port=int.Parse(m.Groups[2].Value);
+ if(port>0&&port<=65535&&keys.Contains(h+"|"+port+"|"+cc))
+ entries[h]=new Relay{host=h,port=port,cc=cc,old=true,extra=true,speed=10};
+ }
+ }
+ async Task Expand(CancellationToken ct){
+ try{
+ if(DateTime.UtcNow<retryIndex||File.GetLastWriteTimeUtc(IndexPath)>DateTime.UtcNow.AddHours(-6))return;
+ retryIndex=DateTime.UtcNow.AddMinutes(15);
+ var json=await Fetch("https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/pool/servers.json",25,ct);
+ var keys=await Task.Run(()=>IndexKeys(json),ct);json=null;
+ if(keys.Count==0)return;
+ var entries=new Dictionary<string,Relay>();var previous=Regional();int failures=0;
+ var pages=new List<string>("gb fr nl de pl fi se ch it es cz at ro no ie be".Split(' '));
+ for(int i=1;i<=19;i++)foreach(string region in new[]{"jp","kr"})pages.Add(region+"?page="+i);
+ foreach(string item in pages){
+ ct.ThrowIfCancellationRequested();
+ var cc=item.Substring(0,2);
+ try{
+ string page=await Fetch("https://vpnhub.me/en/"+cc+"-sstp-vpn.html"+item.Substring(2),7,ct);
+ ct.ThrowIfCancellationRequested();
+ AddPage(page,cc.ToUpperInvariant(),keys,entries);failures=0;
+ relays=Combine(primary,entries.Values.Concat(previous));Invalidate();
+ if(Combine(primary,entries.Values).Count>=500)break;
+ }catch(HttpRequestException){if(++failures>=5&&item.Length>2)break;}
+ catch(TaskCanceledException){ct.ThrowIfCancellationRequested();if(++failures>=3)break;}
+ await Task.Delay(950,ct);
+ }
+ ct.ThrowIfCancellationRequested();
+ if(entries.Count>0 && entries.Count>=previous.Count/2 && failures<3){
+ Directory.CreateDirectory(dir);
+ File.WriteAllLines(IndexPath,entries.Values.Take(500).Select(r=>r.host+"|"+r.port+"|"+r.cc));
+ relays=Combine(primary,entries.Values);Invalidate();
+ }
+ }catch(OperationCanceledException){retryIndex=DateTime.MinValue;}catch{}
+ }
  async Task UpdateList(CancellationToken ct){
  if(DateTime.UtcNow<next&&relays.Count>0)return;
  string html="";string path=Path.Combine(dir,"pool.html");bool cached=false;
@@ -417,8 +498,12 @@ class Sakura:Form {
  ct.ThrowIfCancellationRequested();fresh=book.Merge(fresh,!cached,html);
  if(fresh.Count>0){
  try{Relay.RefreshCsv(fresh,await Fetch("https://www.vpngate.net/api/iphone/",9,ct));}catch{}
- ct.ThrowIfCancellationRequested();relays=fresh;
+ ct.ThrowIfCancellationRequested();
  }
+ foreach(var row in Regex.Split(html,@"(?i)<tr\b[^>]*>"))
+ if(Regex.IsMatch(row,"academic use|research only|academic only",RegexOptions.IgnoreCase))
+ foreach(Match m in Regex.Matches(row,@"(?i)[a-z0-9-]+\.opengw\.net"))excluded.Add(m.Value.ToLowerInvariant());
+ primary=fresh;relays=Combine(primary,Regional());
  next=DateTime.UtcNow.AddMinutes(cached?2:15);
  pool=relays.Count==0?"Каталог недоступен":(cached?"резервная копия":"Обновлено в "+DateTime.Now.ToString("HH:mm"));
  Invalidate();
@@ -493,7 +578,7 @@ class Sakura:Form {
  }
  bytes=-1;nextIdle=elapsed.ElapsedMilliseconds+60000;
  }
- if(!scanning&&DateTime.UtcNow>=next&&(refresh==null||refresh.IsCompleted))refresh=UpdateList(lifetime.Token);
+ if(!scanning&&DateTime.UtcNow>=next&&(refresh==null||refresh.IsCompleted)){refresh=UpdateList(lifetime.Token);if(expansion.IsCompleted)expansion=Expand(lifetime.Token);}
  }
  }finally{lifetime.Cancel();}
  }}
@@ -501,7 +586,7 @@ class Sakura:Form {
  List<Relay> Cached(){
  // Only recent catalog entries with a confirmed tunnel can bypass full discovery.
  var cached=book.Merge(new List<Relay>(),false,"");
- relays=cached;
+ cached=Combine(cached,Regional());relays=cached;
  foreach(var r in cached){
  Quality q;
  if(!book.stats.TryGetValue(r.Addr,out q)||q.good<1||q.when<DateTime.UtcNow.AddDays(-7).Ticks){r.rank=double.MaxValue;continue;}
@@ -533,21 +618,44 @@ class Sakura:Form {
  }}
  if(queue.Count==0)ShowState("Обновляем список","Загружаем публичные адреса VPN Gate");
  await UpdateList(ct);ct.ThrowIfCancellationRequested();
- var candidates=relays.Where(x=>!seen.Contains(x.host)).Where(r=>!cooldown.ContainsKey(r.host)||cooldown[r.host]<DateTime.UtcNow).GroupBy(r=>r.cc).SelectMany(group=>group.OrderByDescending(r=>r.speed/(1+r.load*.1)).Select((r,i)=>new{r,i})).OrderBy(x=>x.i).Select(x=>x.r).ToList();
+ if(expansion.IsCompleted && (queue.Count>0||relays.Count==0))expansion=Expand(ct);
+ var candidates=relays.Where(x=>!seen.Contains(x.host)).Where(r=>!cooldown.ContainsKey(r.host)||cooldown[r.host]<DateTime.UtcNow).GroupBy(r=>r.cc).SelectMany(group=>group.OrderBy(r=>r.extra).ThenByDescending(r=>r.speed/(1+r.load*.1)).Select((r,i)=>new{r,i})).OrderBy(x=>x.i).Select(x=>x.r).ToList();
  var ready=new List<Relay>();
- for(int i=0;i<candidates.Count;i+=12){
+ candidates=candidates.Where(r=>!r.extra).Take(84).ToList();
+ bool extended=false;
+ for(int i=0;;i+=12){
+ if(i>=candidates.Count&&!extended){
+ extended=true;
+ if(expansion.IsCompleted)expansion=Expand(ct);
+ if(candidates.Count==0&&relays.Count==0)await Task.WhenAny(expansion,Task.Delay(12000,ct));
+ var rng=new Random();
+ var more=relays.Where(r=>r.extra&&!seen.Contains(r.host)&&(!cooldown.ContainsKey(r.host)||cooldown[r.host]<DateTime.UtcNow)).ToList();
+ i=candidates.Count;
+ candidates.AddRange(more.Where(Europe).OrderBy(r=>rng.Next()).Take(12)
+ .Concat(more.OrderBy(r=>rng.Next())).Distinct().Take(24));
+ }
+ if(i>=candidates.Count)break;
  ct.ThrowIfCancellationRequested();
  if(queue.Count==0)ShowState("Измеряем отклик",Math.Min(i+12,candidates.Count)+" из "+candidates.Count+"   ·   Три замера с этого компьютера");
  var batch=candidates.Skip(i).Take(12).ToArray();
  var ok=await Task.WhenAll(batch.Select(r=>r.Probe(ct)));ct.ThrowIfCancellationRequested();
  for(int j=0;j<ok.Length;j++)if(ok[j]){ready.Add(batch[j]);answered++;}
  ct.ThrowIfCancellationRequested();Invalidate();
+ // Release the first TLS-verified candidate without waiting for the full scan.
+ if(queue.Count==0&&ready.Count>0){
+ var early=ready.OrderBy(r=>book.Rate(r)).Take(4).ToArray();
+ await Task.WhenAll(early.Select(r=>r.CheckTls(ct)));
+ ct.ThrowIfCancellationRequested();
+ ready.RemoveAll(r=>early.Contains(r)&&!r.validated);
+ var first=early.Where(r=>r.validated).OrderBy(r=>book.Rate(r)).FirstOrDefault();
+ if(first!=null){first.quickStart=true;queue.Add(first);ready.Remove(first);if(expansion.IsCompleted)expansion=Expand(ct);}
+ }
  }
  
   ready=ready.OrderBy(r=>book.Rate(r)).ToList();
  if(queue.Count==0)ShowState("Проверяем резерв","Проверка сертификатов и времени отклика");
  var shortlist=ready.Take(12).ToArray();
- var valid=await Task.WhenAll(shortlist.Select(r=>r.CheckTls(ct)));
+ var valid=await Task.WhenAll(shortlist.Select(r=>r.validated?Task.FromResult(true):r.CheckTls(ct)));
  ct.ThrowIfCancellationRequested();
  ready=shortlist.Where((r,i)=>valid[i]).OrderBy(r=>book.Rate(r)).Concat(ready.Skip(12).Where(r=>!r.old)).ToList();
  ct.ThrowIfCancellationRequested();
@@ -590,7 +698,7 @@ class Sakura:Form {
  cooldown[r.host]=DateTime.UtcNow.AddMinutes(manual?1:4);
  ShowState("Ищем замену",planned?"Переходим на более быстрый сервер":manual?"Переходим на следующий сервер":code==0?"Нет стабильной связи":"Windows: "+code+"  ·  Пробуем следующий сервер");
  manual=false;planned=false;if(code!=0||Link.Up()){await Link.Stop();await Task.Delay(code==756?2000:250,ct);}for(int poll=0;poll<15&&Link.Up();poll++)await Task.Delay(80,ct);
- if(Link.Up())throw new Exception("Отключите Sakura-Auto в настройках VPN Windows.");
+ if(Link.Up())throw new Exception("Отключите JenJen-Auto в настройках VPN Windows.");
  }
  }finally{lifetime.Cancel();}
  }
@@ -600,7 +708,7 @@ class Sakura:Form {
  }}
  async void Toggle(){
  if(run!=null){run.Cancel();cleaning=true;Invalidate();return;}
- if(Link.AnyUp()){MessageBox.Show("Отключите оставшееся соединение Sakura-Auto в Windows.");return;}
+ if(Link.AnyUp()){MessageBox.Show("Отключите оставшееся соединение JenJen-Auto в Windows.");return;}
  run=new CancellationTokenSource();next=DateTime.MinValue;upgradeUsed=false;planned=false;manual=false;swaps=0;cooldown.Clear();attempted=false;
  string result="Выберем сервер с учётом скорости и стабильности";
  try{await Work(run.Token);}
@@ -608,7 +716,7 @@ class Sakura:Form {
  catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.ToString());result=ex.Message;}
  {
  cleaning=true;Invalidate();
- if(attempted)try{await Link.Cleanup();if(Link.AnyUp())result="Отключите Sakura-Auto в параметрах VPN Windows.";}catch{result="Проверьте состояние VPN в параметрах Windows.";}
+ if(attempted)try{await Link.Cleanup();if(Link.AnyUp())result="Отключите JenJen-Auto в параметрах VPN Windows.";}catch{result="Проверьте состояние VPN в параметрах Windows.";}
  scanning=false;run.Dispose();run=null;cleaning=false;lag=spread="—";location="Автовыбор";
  ShowState(result.StartsWith("Отключите")?"Проверьте VPN":"Отключено",result);
  if(closing)Close();
@@ -618,7 +726,7 @@ class Sakura:Form {
  using(var mutex=new Mutex(false,"Local\\SakuraLink_6F52")){
  if(!mutex.WaitOne(0))return;
  Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
- Application.Run(new Sakura());
+ Application.Run(new JenJen());
  }}
 }
 
