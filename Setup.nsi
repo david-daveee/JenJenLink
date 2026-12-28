@@ -8,10 +8,10 @@ UninstallIcon "JenJen.ico"
 SetCompressor /SOLID lzma
 SilentInstall silent
 SilentUnInstall silent
-VIProductVersion "0.6.1.0"
+VIProductVersion "0.6.2.0"
 VIAddVersionKey "ProductName" "Jen Jen Link"
 VIAddVersionKey "FileDescription" "Jen Jen Link Setup"
-VIAddVersionKey "FileVersion" "0.6.1"
+VIAddVersionKey "FileVersion" "0.6.2"
 VIAddVersionKey "LegalCopyright" "Jen Jen Link"
 !ifdef CHECK_ONLY
  OutFile "CheckInstall.exe"
@@ -47,7 +47,7 @@ Section
  CreateShortcut "${DESK}" "$INSTDIR\JenJenLink.exe" "" "$INSTDIR\JenJenLink.exe" 0
  CreateShortcut "${MENU}" "$INSTDIR\JenJenLink.exe" "" "$INSTDIR\JenJenLink.exe" 0
  WriteRegStr HKCU "${REGKEY}" "DisplayName" "Jen Jen Link"
- WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "0.6.1"
+ WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "0.6.2"
  WriteRegStr HKCU "${REGKEY}" "DisplayIcon" "$INSTDIR\JenJenLink.exe,0"
  WriteRegStr HKCU "${REGKEY}" "InstallLocation" "$INSTDIR"
  WriteRegStr HKCU "${REGKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

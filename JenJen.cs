@@ -18,7 +18,7 @@ using System.Globalization;
 
 [assembly: System.Reflection.AssemblyTitle("Jen Jen Link")]
 [assembly: System.Reflection.AssemblyProduct("Jen Jen Link")]
-[assembly: System.Reflection.AssemblyVersion("0.6.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.6.2.0")]
 class Quality {
  public int good,bad,seconds,ms,prior;public long when;
  public double Adjust(double raw){
@@ -328,7 +328,7 @@ class JenJen:Form {
  MouseClick+=delegate(object sender,MouseEventArgs e){
  if(e.Button!=MouseButtons.Left)return;
  if(run==null&&protocol.Contains(e.Location)){
- if(!udp&&!File.Exists(UdpGate.Gui)){OfferUdp();return;}
+ if(!udp&&!File.Exists(UdpGate.Engine)){OfferUdp();return;}
  udp=!udp;Invalidate();return;
  }
  if(run==null&&!installing&&modeButton.Contains(e.Location)){PickMode();return;}
@@ -444,7 +444,7 @@ class JenJen:Form {
  static async Task<string> Fetch(string url,int seconds,CancellationToken ct){
  using(var h=new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate})
  using(var client=new HttpClient(h){Timeout=TimeSpan.FromSeconds(seconds),MaxResponseContentBufferSize=url.StartsWith("https://raw.githubusercontent.com/")?16000000:5000000}){
- client.DefaultRequestHeaders.UserAgent.ParseAdd("JenJenLink/0.6.1");
+ client.DefaultRequestHeaders.UserAgent.ParseAdd("JenJenLink/0.6.2");
  using(var result=await client.GetAsync(url,ct)){result.EnsureSuccessStatusCode();return await result.Content.ReadAsStringAsync();}
  }}
 
@@ -785,12 +785,12 @@ class JenJen:Form {
  }
  }catch{}finally{installing=false;}
  if(IsDisposed)return;
- udp=File.Exists(UdpGate.Gui);
- ShowState(udp?"UDP готов":"Проверьте OpenVPN",udp?"Нажмите «Подключиться»":"Установите OpenVPN Community с GUI и TAP-Windows6.");
+ udp=File.Exists(UdpGate.Engine);
+ ShowState(udp?"UDP готов":"Проверьте OpenVPN",udp?"Нажмите «Подключиться»":"Установите OpenVPN Community со службой и TAP-Windows6.");
  }
 
 
- bool udp=File.Exists(UdpGate.Gui);
+ bool udp=File.Exists(UdpGate.Engine);
  Rectangle protocol=new Rectangle(296,395,186,45);
  bool autoPinned;
  int mode;
@@ -1202,7 +1202,7 @@ class JenJen:Form {
  catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex.ToString());result=ex.Message;}
  {
  cleaning=true;Invalidate();
- if(attempted)try{await Link.Cleanup();if(Link.AnyUp())result="Отключите JenJen-Auto в параметрах VPN Windows.";}catch{if(UdpGate.Active)result="Проверьте отключение в OpenVPN GUI.";else if(!result.Contains("Windows"))result="Проверьте состояние VPN в параметрах Windows.";}
+ if(attempted)try{await Link.Cleanup();if(Link.AnyUp())result="Отключите JenJen-Auto в параметрах VPN Windows.";}catch{if(UdpGate.Active)result="Проверьте состояние службы OpenVPN.";else if(!result.Contains("Windows"))result="Проверьте состояние VPN в параметрах Windows.";}
  autoPinned=false;pending="";scanning=false;loss="—";run.Dispose();run=null;cleaning=false;lag=spread="—";location="Автовыбор";
  ShowState(result.StartsWith("Отключите")?"Проверьте VPN":"Отключено",result);
  if(closing)Close();
@@ -1217,7 +1217,7 @@ class JenJen:Form {
 }
 
 static class UdpGate {
- public static readonly string Gui=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"OpenVPN\bin\openvpn-gui.exe");
+ public static readonly string Engine=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"OpenVPN\bin\openvpn.exe");
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"OpenVPN");
  static string key;
  static string path;
@@ -1257,11 +1257,29 @@ static class UdpGate {
  }catch(FormatException){}
  }return list;
  }
- static void Command(string cmd){
- Process.Start(new ProcessStartInfo(Gui,"--command "+cmd+" "+key){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(Gui)}).Dispose();
+ // The official interactive service runs the client as the requesting user.
+ static System.IO.Pipes.NamedPipeClientStream channel;
+ static EventWaitHandle exitSignal;
+ static Process client;
+ static async Task StartTunnel(string directory,string name){
+ var eventName="JenJenExit"+Guid.NewGuid().ToString("N");
+ exitSignal=new EventWaitHandle(false,EventResetMode.ManualReset,eventName);
+ channel=new System.IO.Pipes.NamedPipeClientStream(".", @"openvpn\service",System.IO.Pipes.PipeDirection.InOut,System.IO.Pipes.PipeOptions.Asynchronous);
+ try{await Task.Run(()=>channel.Connect(2500));}
+ catch{throw new Exception("Служба OpenVPN Interactive недоступна.");}
+ var message=Encoding.Unicode.GetBytes(directory+"\0--config "+name+".ovpn --service "+eventName+" 0\0\0");
+ await channel.WriteAsync(message,0,message.Length);
+ byte[] reply=new byte[8192];
+ var read=channel.ReadAsync(reply,0,reply.Length);
+ if(await Task.WhenAny(read,Task.Delay(8000))!=read)throw new Exception("Служба OpenVPN не ответила.");
+ string result=Encoding.Unicode.GetString(reply,0,await read);
+ var match=Regex.Match(result,@"\A0x00000000\r?\n0x([0-9a-fA-F]{8})\r?\n");
+ if(!match.Success)throw new Exception("Служба OpenVPN отклонила подключение.");
+ try{client=Process.GetProcessById(Convert.ToInt32(match.Groups[1].Value,16));}
+ catch(ArgumentException){client=null;}
  }
  public static async Task<int> Dial(Relay r,CancellationToken ct){
- if(!File.Exists(Gui))throw new Exception("Для UDP нужен OpenVPN Community с GUI.");
+ if(!File.Exists(Engine))throw new Exception("Для UDP нужен OpenVPN Community со службой.");
  if(Active||Adapter()!=null||Process.GetProcessesByName("openvpn").Any())throw new Exception("Уже есть активный профиль UDP.");
  IPAddress[] ips;try{ips=await Dns.GetHostAddressesAsync(r.host);}catch(SocketException){return -3;}ct.ThrowIfCancellationRequested();
  if(!ips.Any(x=>x.ToString()==r.udpIp))return -3;
@@ -1270,12 +1288,14 @@ static class UdpGate {
  path=Path.Combine(dir,name+".ovpn");
  File.WriteAllText(path,r.profile,Encoding.ASCII);
  key=name;
- if(Process.GetProcessesByName("openvpn-gui").Any()){Process.Start(new ProcessStartInfo(Gui,"--command rescan"){UseShellExecute=false,CreateNoWindow=true}).Dispose();await Task.Delay(800,ct);} Command("connect");
+ await StartTunnel(dir,name);
+ ct.ThrowIfCancellationRequested();
+ if(client==null)return -4;
  for(int i=0;i<90;i++){
  await Task.Delay(250,ct);
  var n=Adapter();
  if(n!=null){Link.Name=n.Name;if(Up())return 0;}
- if(i>24&&!Process.GetProcessesByName("openvpn").Any())return -4;
+ if(client.HasExited)return -4;
  }
  return -4;
  }
@@ -1285,14 +1305,16 @@ static class UdpGate {
  }
  public static async Task<int> Stop(){
  if(!Active)return 0;
- Command("disconnect");
+ if(exitSignal!=null)exitSignal.Set();
  for(int i=0;i<50;i++){
- if(i==10||i==30)Command("disconnect");
  await Task.Delay(250);
- if(i>=5&&Adapter()==null&&!Process.GetProcessesByName("openvpn").Any()){
+ if((client==null||client.HasExited)&&Adapter()==null){
+ if(client!=null){client.Dispose();client=null;}
+ if(channel!=null){channel.Dispose();channel=null;}
+ if(exitSignal!=null){exitSignal.Dispose();exitSignal=null;}
  try{File.Delete(path);}catch{}
  key=null;Link.Name=Link.Primary;return 0;
  }}
- throw new Exception("Завершите сеанс JenJen в OpenVPN GUI.");
+ throw new Exception("OpenVPN ещё не завершил сеанс.");
  }
 }
