@@ -1,0 +1,39 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Collections.Generic;
+class RoutingTests {
+ static readonly BindingFlags Flags=BindingFlags.NonPublic|BindingFlags.Static;
+ static object Call(string name,params object[] args){
+ return typeof(JenJen).GetMethod(name,Flags).Invoke(null,args);
+ }
+ static void Assert(bool ok,string label){
+ if(!ok)throw new Exception(label);
+ Console.WriteLine("OK "+label);
+ }
+ static object Grade(params long[] values){return Call("Grade",values.ToList(),8);}
+ static double Score(object result){return (double)result.GetType().GetField("score").GetValue(result);}
+ static void Main(){
+ var stable=Grade(48,49,48,47,48,49,48,48);
+ var jitter=Grade(34,35,34,36,34,35,123,35);
+ var loss=Grade(26,25,23,26,24,27,25);
+ Assert(Score(stable)<Score(jitter)&&Score(stable)<Score(loss),"penalty for jitter and packet loss");
+ Assert(Grade(5,5,5,5)==null,"no false low ping from missing replies");
+ Assert(Call("Advice",stable,loss).ToString().Contains("Напрямую"),"warn about slower tunnel");
+ Assert(Call("Advice",stable,null).ToString().Contains("Нет"),"do not claim unreachable site is reachable");
+ Assert((bool)Call("ValidHost","ping-gb.ds.on.epicgames.com"),"public target");
+ foreach(string h in new[]{"127.0.0.1","10.2.0.1","::1","http://example.com","a.b:80"})
+ Assert(!(bool)Call("ValidHost",h),"refuse "+h);
+ var data=File.ReadAllText("regions.txt");
+ Assert(Call("ParseRegions",data)!=null,"bundled region data");
+ Assert(Call("ParseRegions",data.Replace("de","example.com"))==null,"reject foreign domains");
+ Assert(Call("ParseRegions",data.Replace("gb","gb\nx"))==null,"reject extra lines");
+ Assert(IdleGuard.ProtectedApp("FortniteClient-Win64-Shipping"),"game recognized");
+ Assert(!IdleGuard.Quiet(1,120000,true)&&!IdleGuard.Quiet(-1,0,true)&&!IdleGuard.Quiet(100,101,false)&&IdleGuard.Quiet(10,2000,true),"traffic guard");
+ Assert(!IdleGuard.Better(50,40)&&IdleGuard.Better(180,95),"avoid a marginal handover");
+ var guard=new Stability();
+ Assert(!guard.Failed(false)&&!guard.Failed(false)&&!guard.Failed(true)&&!guard.Failed(false)&&!guard.Failed(false)&&guard.Failed(false),"three failures in sequence");
+ Assert(UdpGate.Parse("invalid\nx,y,z\n").Count==0,"reject malformed records");
+ }
+}
