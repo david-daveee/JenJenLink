@@ -15,6 +15,17 @@ class RoutingTests {
  static object Grade(params long[] values){return Call("Grade",values.ToList(),8);}
  static double Score(object result){return (double)result.GetType().GetField("score").GetValue(result);}
  static void Main(){
+ var mixed=new List<Relay>{new Relay(),new Relay(),new Relay{provider="Proton Free"},new Relay{provider="VPNBook"}};
+ var fair=(List<Relay>)Call("Fair",mixed);
+ Assert(fair.Take(3).Select(r=>r.provider).Distinct().Count()==3&&fair[3]==mixed[1],"round robin with stable order");
+ Assert(((List<Relay>)Call("Fair",mixed.Where(r=>r.provider!="Proton Free"))).Count==3,"no account needed");
+ string example="{\"hostname\":\"de20.vpnbook.com\",\"ipAddress\":\"8.8.8.8\",\"countryCode\":\"DE\"}";
+ Assert(UdpGate.BookEntries(example+example).Count==1,"unique book server");
+ Assert(UdpGate.BookEntries(example.Replace("8.8.8.8","127.0.0.1")+example.Replace("vpnbook.com","test.example")).Count==0,"reject local and foreign servers");
+ Assert(UdpGate.BookPassword("Username: vpnbook. Password: fake. Username: vpnbook. Password: other.")=="","reject conflicting login hints");
+ bool rejected=false;
+ try{UdpGate.Proton("proto udp\nremote 8.8.8.8 443\nup script","nl-free.ovpn","test","test");}catch(FormatException){rejected=true;}
+ Assert(rejected,"require trusted proton profile");
  var stable=Grade(48,49,48,47,48,49,48,48);
  var jitter=Grade(34,35,34,36,34,35,123,35);
  var loss=Grade(26,25,23,26,24,27,25);
