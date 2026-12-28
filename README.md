@@ -1,6 +1,6 @@
-# Jen Jen Link · 0.11.0 beta
+# Jen Jen Link · 0.12.0 beta
 
-[**Скачать установщик Windows x64**](https://github.com/david-daveee/JenJenLink/releases/download/v0.11.0/JenJenLink-Setup.exe) · [Портативная версия](https://github.com/david-daveee/JenJenLink/releases/download/v0.11.0/JenJenLink.exe) · [Все файлы](https://github.com/david-daveee/JenJenLink/releases/tag/v0.11.0)
+[**Скачать установщик Windows x64**](https://github.com/david-daveee/JenJenLink/releases/download/v0.12.0/JenJenLink-Setup.exe) · [Портативная версия](https://github.com/david-daveee/JenJenLink/releases/download/v0.12.0/JenJenLink.exe) · [Все файлы](https://github.com/david-daveee/JenJenLink/releases/tag/v0.12.0)
 
 Jen Jen Link подбирает VPN-маршруты для компьютера с Windows 10 или 11 x64. Интерфейс на русском языке. Это независимый проект, не связанный с Riseup, VPN Gate, VPNBook, Proton, OpenVPN или Epic Games. Приложение и установщик без цифровой подписи.
 
@@ -85,3 +85,6 @@ winget install --id OpenVPNTechnologies.OpenVPN --exact --source winget
 ## Сборка и тесты
 
 Выполните `build.cmd` рядом с JenJen.cs и JenJen.ico. Установщик собирается через `makensis Setup.nsi` с NSIS 3.13. Локальные проверки без подключения запускаются через `test.cmd`.
+
+### Быстрый запуск 0.12.0
+В режиме «Всегда через VPN» ранее успешный профиль OpenVPN может стартовать сразу после проверки по каталогу или свежему локальному кэшу. Остальные источники загружаются параллельно. При наличии резерва или продолжающемся поиске ожидание сетевого адаптера ограничено примерно 15 секундами. Проверки доступа в интернет, к Epic и Discord выполняются параллельно. Отклик в этом режиме показывает время проверки HTTPS, а не задержку в матче.

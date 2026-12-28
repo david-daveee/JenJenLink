@@ -19,7 +19,7 @@ using System.Globalization;
 
 [assembly: System.Reflection.AssemblyTitle("Jen Jen Link")]
 [assembly: System.Reflection.AssemblyProduct("Jen Jen Link")]
-[assembly: System.Reflection.AssemblyVersion("0.11.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.12.0.0")]
 class Quality {
  public int good,bad,seconds,ms,prior;public long when;
  public double Adjust(double raw){
@@ -77,7 +77,7 @@ class LocalBook {
 }
 
 class Relay {
- public bool tcp;
+ public bool tcp,fastDial;
  public int tcpPort;
  public Relay TcpCopy(){
  if((provider!="VPNBook"||tcpPort!=443)&&(provider!="RiseupVPN"||tcpPort!=80))throw new InvalidOperationException();
@@ -460,7 +460,7 @@ class JenJen:Form {
  static async Task<string> Fetch(string url,int seconds,CancellationToken ct){
  using(var h=new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate})
  using(var client=new HttpClient(h){Timeout=TimeSpan.FromSeconds(seconds),MaxResponseContentBufferSize=url.StartsWith("https://raw.githubusercontent.com/")?16000000:5000000}){
- client.DefaultRequestHeaders.UserAgent.ParseAdd("JenJenLink/0.11.0");
+ client.DefaultRequestHeaders.UserAgent.ParseAdd("JenJenLink/0.12.0");
  using(var result=await client.GetAsync(url,ct)){result.EnsureSuccessStatusCode();return await result.Content.ReadAsStringAsync();}
  }}
 
@@ -737,8 +737,8 @@ class JenJen:Form {
  }}
  List<Relay> books=new List<Relay>();
  DateTime refreshBooks;
- async Task<List<Relay>> LoadBook(CancellationToken ct){
- if(DateTime.UtcNow<refreshBooks)return books;
+ async Task<List<Relay>> LoadBook(CancellationToken ct,Action<Relay> offer,string preferred){
+ if(DateTime.UtcNow<refreshBooks){books.ForEach(offer);return books;}
  var loaded=new List<Relay>();
  using(var limit=CancellationTokenSource.CreateLinkedTokenSource(ct)){
  limit.CancelAfter(8000);
@@ -747,12 +747,12 @@ class JenJen:Form {
  var password=UdpGate.BookPassword(html);
  if(password.Length>0){
  var gate=new SemaphoreSlim(3);
- await Task.WhenAll(UdpGate.BookEntries(html).OrderByDescending(Europe).Select(async r=>{
+ await Task.WhenAll(UdpGate.BookEntries(html).OrderByDescending(x=>Matches(x,preferred)).ThenByDescending(Europe).Select(async r=>{
  await gate.WaitAsync(limit.Token);
  try{
  string config=await Fetch("https://www.vpnbook.com/api/openvpn?hostname="+r.host+"&protocol=udp25000&ip="+r.udpIp,4,limit.Token);
  UdpGate.ConfigureBook(r,config,password);
- lock(loaded)loaded.Add(r);
+ lock(loaded)loaded.Add(r);offer(r);
  }catch{}finally{gate.Release();}
  }));
  }
@@ -839,14 +839,31 @@ class JenJen:Form {
  return Math.Min(200,times.Average()+.5*(times.Max()-times.Min())+20*(3-times.Count));
  }
  static async void ObserveCatalog(Task<string> t){try{await t;}catch{}}
- async Task<List<Relay>> UdpList(CancellationToken ct){
+ static bool Matches(Relay r,string key){
+ return key=="udp/"+r.host+(r.port==443?"":":"+r.port)||(r.tcpPort>0&&key=="tcp/"+r.host+(r.tcpPort==443?"":":"+r.tcpPort));
+ }
+ async Task<List<Relay>> RiseReady(CancellationToken ct,Action<Relay> offer){
+ var result=await LoadRise(ct);
+ result.ForEach(offer);
+ return result;
+ }
+ async Task<List<Relay>> UdpList(CancellationToken ct,List<Relay> early=null){
+ string preferred=early==null?null:RecentRoutes().FirstOrDefault();
+ Action<Relay> offer=r=>{
+ if(early==null||early.Count!=0||ct.IsCancellationRequested||!Matches(r,preferred))return;
+ DateTime until;
+ if(cooldown.TryGetValue(preferred,out until)&&until>DateTime.UtcNow)return;
+ early.Add(preferred==r.Addr?r:r.TcpCopy());
+ };
  if(UdpGate.Adapter()!=null||UdpGate.OtherClient())throw new Exception("Завершите другое соединение OpenVPN.");
- var extraTask=LoadBook(ct);
- var riseTask=LoadRise(ct);
+ var extraTask=LoadBook(ct,offer,preferred);
+ var riseTask=RiseReady(ct,offer);
+ var personal=Personal().ToList();personal.ForEach(offer);
  string file=Path.Combine(dir,"udp.csv");
  string csv="";
  try{if(File.GetLastWriteTimeUtc(file)>DateTime.UtcNow.AddHours(-6)&&new FileInfo(file).Length<5000000)csv=File.ReadAllText(file);}catch{}
  var saved=UdpGate.Parse(csv);
+ saved.ForEach(offer);
  // Cache only public records. No commands from a provider profile are executed.
  var archive=Path.Combine(dir,"udp-previous.csv");
 
@@ -870,6 +887,7 @@ class JenJen:Form {
  Directory.CreateDirectory(dir);
  if(saved.Count>0)File.Copy(file,archive,true);
  saved=parsed;
+ saved.ForEach(offer);
  File.WriteAllText(file,updated);
  }
  }catch{ct.ThrowIfCancellationRequested();}
@@ -883,7 +901,7 @@ class JenJen:Form {
  }
  }catch{}
  var list=saved.GroupBy(x=>x.udpIp).Select(g=>g.First()).ToList();
- list.AddRange(Personal());list.AddRange(await extraTask);list.AddRange(await riseTask);
+ list.AddRange(personal);list.AddRange(await extraTask);list.AddRange(await riseTask);
  foreach(var x in list){
  x.rank=150+(x.old?20:0)+Math.Min(32,x.load*.1)+90/Math.Sqrt(Math.Max(1,x.speed));
  Quality q;
@@ -904,8 +922,12 @@ class JenJen:Form {
  try{
  if(udp){
  ShowState(mode==Full?"Выбираем маршрут":"Загружаем UDP","Сравниваем доступные источники");
- var available=await UdpList(ct);
- if(mode==Full)queue.AddRange(FullQueue(available));else queue.AddRange(Fair(available.Where(x=>!cooldown.ContainsKey(x.host)||cooldown[x.host]<DateTime.UtcNow).OrderBy(x=>book.Rate(x)-(Europe(x)?40:0))));
+ var available=await UdpList(ct,mode==Full?queue:null);
+ if(mode==Full){
+ var rest=FullQueue(available);
+ if(queue.Count>0)rest=Reserve(queue[0],rest);
+ queue.AddRange(rest);
+ }else queue.AddRange(Fair(available.Where(x=>!cooldown.ContainsKey(x.host)||cooldown[x.host]<DateTime.UtcNow).OrderBy(x=>book.Rate(x)-(Europe(x)?40:0))));
  return;
  }
  var seen=new HashSet<string>();
@@ -1029,6 +1051,15 @@ class JenJen:Form {
  if(i<right.Count)routes.Add(right[i]);
  }
  return routes;
+ }
+ static List<Relay> Reserve(Relay first,List<Relay> all){
+ var others=all.Where(r=>r.Addr!=first.Addr).ToList();
+ var opposite=others.Where(r=>r.tcp!=first.tcp).ToList();
+ if(opposite.Count>1&&opposite[0].host==first.host){
+ var independent=opposite.FirstOrDefault(r=>r.host!=first.host&&!string.IsNullOrEmpty(r.provider)&&r.provider!=first.provider);
+ if(independent!=null){opposite.Remove(independent);opposite.Insert(0,independent);}
+ }
+ return Alternate(opposite,others.Where(r=>r.tcp==first.tcp).ToList(),new List<string>());
  }
  List<Relay> FullQueue(List<Relay> list){
  var saved=RecentRoutes();
@@ -1587,6 +1618,19 @@ class JenJen:Form {
  }
 
 
+ async Task<bool> ValidateRoute(CancellationToken ct){
+ if(mode!=Full)return await Healthy(ct)||await Healthy(ct)||await Healthy(ct);
+ using(var budget=CancellationTokenSource.CreateLinkedTokenSource(ct)){
+ budget.CancelAfter(8500);
+ var apps=CheckApps(budget.Token);
+ var timer=Stopwatch.StartNew();
+ bool healthy=await Healthy(budget.Token);
+ if(!healthy&&!budget.IsCancellationRequested)healthy=await Healthy(budget.Token);
+ lag=healthy?timer.ElapsedMilliseconds+" мс":"—";
+ try{return await apps&&healthy&&!budget.IsCancellationRequested&&Link.Up();}
+ catch(OperationCanceledException){ct.ThrowIfCancellationRequested();return false;}
+ }
+ }
  async Task Work(CancellationToken ct){
  int errors=0;bool recovering=false,warm=true;
  while(true){
@@ -1605,19 +1649,20 @@ class JenJen:Form {
  if(mode==Full&&GameOpen())throw new Exception("Закройте игру до подключения VPN.");
  ++tried;if(tried>(mode==Full?12:8))break;
  location=r.Country+" · "+r.provider;lag=udp?"—":Math.Round(r.ms)+" мс";spread=udp||r.old&&r.jitter==0?"—":Math.Round(r.jitter)+" мс";
- usingTcp=r.tcp;
+ usingTcp=r.tcp;r.fastDial=mode==Full&&udp&&(scanning||cursor+1<ready.Count);
  ShowState(r.tcp?"Подключаем TCP":"Подключаемся",r.Addr+(scanning?"   ·   Поиск резерва":"   ·   В резерве: "+(ready.Count-cursor-1)));
  attempted=true;
  var setup=Stopwatch.StartNew();bool established=false;int code=await Link.Dial(r,ct);
  ct.ThrowIfCancellationRequested();if(code==-2)throw new Exception("Windows не удалось настроить SSTP. Проверьте службу VPN.");
  if(code==0){
  for(int poll=0;poll<25&&!Link.Up();poll++)await Task.Delay(80,ct);
- if((await Healthy(ct)||await Healthy(ct)||await Healthy(ct))&&await CheckApps(ct)){
+ if(await ValidateRoute(ct)){
  if(udp){
  answered++;
+ if(mode!=Full){
  var timer=Stopwatch.StartNew();
  bool checkedRoute=await Check("https://www.gstatic.com/generate_204","",ct);
- lag=checkedRoute?timer.ElapsedMilliseconds+" мс":"—";spread=setup.Elapsed.TotalSeconds.ToString("0.0")+" с";
+ lag=checkedRoute?timer.ElapsedMilliseconds+" мс":"—";}spread=setup.Elapsed.TotalSeconds.ToString("0.0")+" с";
  }
  ct.ThrowIfCancellationRequested();established=true;manual=false;book.Note(r,true,0,(int)setup.ElapsedMilliseconds);var online=Stopwatch.StartNew();if(recovering){swaps++;recovering=false;} errors=0;tried=0;
  ShowState("Подключено",r.host,true);
@@ -1639,7 +1684,7 @@ class JenJen:Form {
  if(mode==Full&&GameOpen())await StopForSearch(ct);
  if(!manual)RecordRoute(r,false);
  cooldown[mode==Full&&udp?r.Addr:r.host]=DateTime.UtcNow.AddMinutes(manual?1:4);
- ShowState("Ищем замену",planned?"Переходим на более быстрый сервер":manual?"Переходим на следующий сервер":code==0?"Нет стабильной связи":"Windows: "+code+"  ·  Пробуем следующий сервер");
+ ShowState("Ищем замену",planned?"Переходим на более быстрый сервер":manual?"Переходим на следующий сервер":code==0?"Нет стабильной связи":code==-4?"Сервер не ответил вовремя":code==-3?"Адрес сервера не подтверждён":"Windows: "+code+"  ·  Пробуем следующий сервер");
  manual=false;planned=false;await Link.Stop();for(int poll=0;poll<15&&Link.Up();poll++)await Task.Delay(80,ct);
  if(Link.Up())throw new Exception("Отключите JenJen-Auto в настройках VPN Windows.");
  }
@@ -1821,7 +1866,8 @@ static class UdpGate {
  await StartTunnel(dir,name);
  ct.ThrowIfCancellationRequested();
  if(client==null)return -4;
- for(int i=0;i<90;i++){
+ var elapsed=Stopwatch.StartNew();
+ for(int i=0;i<90&&(!r.fastDial||elapsed.ElapsedMilliseconds<15000);i++){
  await Task.Delay(250,ct);
  if(personal&&i==5)try{File.Delete(path);}catch(IOException){}
  var n=Adapter();

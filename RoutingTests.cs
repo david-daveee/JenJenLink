@@ -24,6 +24,13 @@ class RoutingTests {
  Assert(order[0]==relay&&order[1]==fallback&&order.Count==3,"UDP then TCP");
  var hot=(List<Relay>)Call("Alternate",up,down,new List<string>{"expired",fallback.Addr});
  Assert(hot[0]==fallback&&hot[1]==relay&&hot.Count==3,"only current successful TCP profile preferred");
+ Assert((bool)Call("Matches",new Relay{host=relay.host,port=25000},relay.Addr),"prioritize UDP before profile downloads");
+ Assert((bool)Call("Matches",relay,fallback.Addr)&&!(bool)Call("Matches",relay,"tcp/unknown"),"only listed endpoint eligible");
+ var reserve=(List<Relay>)Call("Reserve",relay,order);
+ Assert(reserve.Count==2&&reserve.First()==fallback&&!reserve.Contains(relay),"early UDP has unique TCP backup");
+ var independent=new Relay{host="other",provider="RiseupVPN",tcp=true};
+ Assert(((List<Relay>)Call("Reserve",relay,new List<Relay>{relay,fallback,independent})).First()==independent,"prefer independent backup when same host failed");
+ Assert(((List<Relay>)Call("Reserve",fallback,hot)).SequenceEqual(up.AsEnumerable().Reverse()),"early TCP has UDP backup");
  var only=(List<Relay>)Call("Alternate",up,new List<Relay>(),new List<string>{"expired"});
  Assert(only.SequenceEqual(up),"stale history ignored with no TCP");
 
